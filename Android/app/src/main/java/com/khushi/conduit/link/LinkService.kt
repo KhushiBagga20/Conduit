@@ -160,6 +160,12 @@ class LinkService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            // Conduit for Mac, over adb: keep the link up — but only for a
+            // phone that has a Mac to link to.
+            ACTION_KICK -> if (macs.all().isEmpty() && !LinkHub.state.value.adding) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_PAIR -> {
                 val hosts = intent.getStringArrayListExtra(EXTRA_HOSTS).orEmpty()
                 val port = intent.getIntExtra(EXTRA_PORT, 0)
@@ -884,6 +890,8 @@ class LinkService : Service() {
         private const val LEVEL_MILLIS = 80L
         private const val ACTION_PAIR = "com.khushi.conduit.link.PAIR"
         private const val ACTION_STOP = "com.khushi.conduit.link.STOP"
+        /** Sent by Conduit for Mac over adb; see the manifest. */
+        private const val ACTION_KICK = "com.khushi.conduit.link.KICK"
         private const val ACTION_SEND_LINK = "com.khushi.conduit.link.SEND_LINK"
         private const val ACTION_SEND_CLIPBOARD = "com.khushi.conduit.link.SEND_CLIPBOARD"
         private const val ACTION_SEND_FILES = "com.khushi.conduit.link.SEND_FILES"

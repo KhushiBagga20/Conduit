@@ -102,6 +102,15 @@ These shape the product and are shown in the UI rather than hidden.
   now says so with a notification on the Mac when it leaves the phone's
   hotspot and the phone is not back within ten seconds (built; not yet seen
   firing, since the Mac had to leave the hotspot for real).
+- **Samsung sometimes drops Android's "app updated" broadcast.** MEASURED
+  on a Galaxy S24 Ultra: after an update with no Conduit screen open,
+  Samsung's KillAppBlocker kept `MY_PACKAGE_REPLACED` from Conduit for
+  Android, so the link stayed down until the app was opened by hand; the
+  next update, it arrived within a second. Conduit for Mac now starts the
+  phone's link over adb whenever it reaches the phone and the two are not
+  linked — checked: stopped by hand, the link was back 13 seconds later
+  with the app never opened. The service is exported only to holders of
+  DUMP, which no installed app can have.
 - **The phone's Wireless debugging port was misread for a while.** The `adb
   reverse` that carries Conduit Link has adbd listen on a second port, open
   on every interface; Conduit took it for Wireless debugging's, and every

@@ -171,10 +171,20 @@
                 android:resource="@xml/touch_guard_service" />
         </service>
 
+        <!--
+          Exported only to holders of DUMP — the adb shell and the system;
+          no installed app can hold it. Conduit for Mac starts the link over
+          adb when the phone is not linked: MEASURED on a Galaxy S24 Ultra,
+          after an update Samsung's KillAppBlocker kept MY_PACKAGE_REPLACED
+          from ever reaching LinkStarter, so the link stayed down until
+          Conduit was opened by hand. The adb shell may start a foreground
+          service at any time.
+        -->
         <service
             android:name=".link.LinkService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:exported="true"
+            android:foregroundServiceType="connectedDevice"
+            android:permission="android.permission.DUMP" />
 
         <service
             android:name=".notifications.NotificationRelay"

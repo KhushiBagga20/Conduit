@@ -1247,6 +1247,14 @@ public final class ConduitEngine: ConduitCommands {
         let hosts = LinkAddresses.ipv4()
         let name = Host.current().localizedName ?? "Mac"
         Task.detached {
+            // Start the phone's link if it is not running. MEASURED on a
+            // Galaxy S24 Ultra: after an update Samsung kept Android's
+            // "app updated" broadcast from Conduit for Android, so its link
+            // stayed down until it was opened by hand. The adb shell may
+            // start a foreground service at any time; the phone stops it
+            // again if it has no Mac to link to.
+            adb.run(["-s", serial, "shell", "am", "start-foreground-service",
+                     "-a", "com.khushi.conduit.link.KICK", "-n", "com.khushi.conduit/.link.LinkService"], timeout: 8)
             let tunnelled = adb.run(["-s", serial, "reverse", "tcp:\(port)", "tcp:\(port)"], timeout: 8).ok
             let all = hosts + (tunnelled ? ["127.0.0.1"] : [])
             guard !all.isEmpty else { return }
