@@ -103,6 +103,8 @@ class LinkService : Service() {
     private val queued = AtomicReference<((LinkConnection, String) -> Unit)?>(null)
     /** Commands sent to the Mac and not answered yet, by request ID. */
     private val awaiting = ConcurrentHashMap<String, (Outcome?) -> Unit>()
+    /** Looks for Wireless debugging's port, which can take a second or two. */
+    private val adbLookup = Executors.newSingleThreadExecutor { Thread(it, "conduit-adb-where") }
     /** Whoever is showing the Mac's screen right now. */
     @Volatile private var screenListener: MacScreenListener? = null
     /** The same, for answers whose payload matters. */
@@ -199,6 +201,7 @@ class LinkService : Service() {
         queued.set(null)
         beacon.stop()
         files.shutdown()
+        adbLookup.shutdown()
         connection?.close()
         stopHeartbeat()
         discovery.stop()
@@ -370,6 +373,7 @@ class LinkService : Service() {
                 ActionName.NOTIFICATION_DISMISS -> notificationAction(connection, kind.requestId, envelope, open = false)
                     .also { Log.i(TAG, "the Mac dismissed a notification") }
                 ActionName.NOTIFICATION_OPEN -> notificationAction(connection, kind.requestId, envelope, open = true)
+                ActionName.ADB_WHERE -> answerAdbWhere(connection, kind.requestId)
                 ActionName.LINK_HOSTS -> {
                     val hosts = (envelope.payload?.get("hosts") as? JsonArray)
                         ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
@@ -629,6 +633,45 @@ class LinkService : Service() {
                     .build())
                 toast(title)
             }
+        }
+    }
+
+    // Where adb is
+
+    /**
+     * The Mac asks where it can reach this phone's adb from where it is —
+     * over Tailscale, from another network — to mirror it. Wireless
+     * debugging's port is found here (see [AdbPort]); the addresses let the
+     * Mac tell which of its phones this is.
+     */
+    private fun answerAdbWhere(connection: LinkConnection, requestId: String) {
+        adbLookup.execute {
+            val on = runCatching {
+                android.provider.Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1
+            }.getOrDefault(false)
+            val byInterface = runCatching {
+                java.net.NetworkInterface.getNetworkInterfaces().toList()
+                    .filter { it.isUp && !it.isLoopback }
+                    .flatMap { network ->
+                        network.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>()
+                            .mapNotNull { address -> address.hostAddress?.let { network.name to it } }
+                    }
+            }.getOrDefault(emptyList())
+            val addresses = byInterface.map { it.second }
+            // Its Wi-Fi client address — not the hotspot's, nor USB tethering's.
+            val wifi = byInterface.firstOrNull { (name, _) -> name.matches(Regex("wlan\\d+")) }?.second
+            val tailnet = addresses.firstOrNull(LinkHub::isTailnet)
+            // Wireless debugging only listens on Wi-Fi. MEASURED: searching
+            // for it on mobile data took 25 seconds to find nothing.
+            val port = if (on && wifi != null) AdbPort.find() else null
+            Log.i(TAG, "told the Mac where adb is: ${if (port != null) "listening" else "not listening"}")
+            connection.send(Envelope(EnvelopeKind.Response(requestId, Outcome.Success), buildJsonObject {
+                put("wirelessDebugging", on)
+                port?.let { put("port", it) }
+                wifi?.let { put("wifi", it) }
+                tailnet?.let { put("tailnet", it) }
+                put("addresses", JsonArray(addresses.map(::JsonPrimitive)))
+            }))
         }
     }
 

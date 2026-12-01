@@ -37,6 +37,7 @@ object ActionName {
     const val INPUT_TEXT = "input.text"
     const val INPUT_KEY = "input.key"
     const val LINK_HOSTS = "link.hosts"
+    const val ADB_WHERE = "adb.where"
 }
 
 object EventName {

@@ -14,13 +14,15 @@ struct ScreenRateTests {
 
     private let start = Date(timeIntervalSinceReferenceDate: 0)
 
-    @Test("a calm link climbs, second by second, to the picture's maximum")
+    @Test("a calm link that is being used climbs, second by second, to the picture's maximum")
     func climbs() {
         var rate = ScreenRate(maximum: 4_000_000, starting: 1_000_000)
         #expect(rate.observe(pending: 0, dropped: false, at: start) == nil)
         var seconds = 1.0
         var last = rate.bitrate
-        while let next = rate.observe(pending: 0, dropped: false, at: start.addingTimeInterval(seconds)) {
+        // Each second sends the whole of the current rate.
+        while let next = rate.observe(pending: 0, dropped: false, bytes: rate.bitrate / 8,
+                                      at: start.addingTimeInterval(seconds)) {
             #expect(next > last && next <= 4_000_000)
             last = next
             seconds += 1
@@ -28,6 +30,16 @@ struct ScreenRateTests {
         #expect(rate.bitrate == 4_000_000)
         // Nothing changes within a second.
         #expect(rate.observe(pending: 0, dropped: false, at: start.addingTimeInterval(seconds + 0.5)) == nil)
+    }
+
+    @Test("a still screen, sending little, does not raise it")
+    func stillScreen() {
+        var rate = ScreenRate(maximum: 8_000_000, starting: 1_000_000)
+        _ = rate.observe(pending: 0, dropped: false, at: start)
+        for second in 1 ... 10 {
+            #expect(rate.observe(pending: 0, dropped: false, bytes: 2_000, at: start.addingTimeInterval(Double(second))) == nil)
+        }
+        #expect(rate.bitrate == 1_000_000)
     }
 
     @Test("falling behind cuts it at once, and never below the floor")

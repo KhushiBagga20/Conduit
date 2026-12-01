@@ -84,6 +84,13 @@ public final class ConduitEngine: ConduitCommands {
     private var lastTrustCheck = Date.distantPast
     /// Repeats this Mac's address to attached phones while none is linked.
     private var hintTimer: Timer?
+    /// Asks linked phones that adb cannot reach where adb is.
+    private var adbWhereTimer: Timer?
+    /// `adb.where` questions on their way, by request ID, with the phone asked.
+    private var adbWhereRequests: [String: String] = [:]
+    /// Which known phone — by hardware serial — each linked phone turned out
+    /// to be.
+    private var linkedPhoneIDs: [String: String] = [:]
     /// The request ID of the notification list this Mac asked the phone for.
     private var notificationSyncID: String?
 
@@ -208,11 +215,13 @@ public final class ConduitEngine: ConduitCommands {
         reconnector.rememberedTargets = { [weak self] in
             guard let self else { return [] }
             return known.values.flatMap { phone -> [(phoneID: String, target: String)] in
-                guard let wireless = phone.wireless, let address = wireless.address else { return [] }
+                guard let wireless = phone.wireless else { return [] }
                 var targets: [(phoneID: String, target: String)] = []
                 // Its Wi-Fi address, then — from any network, while Tailscale
-                // runs on both — its Tailscale one.
-                for host in [address, wireless.tailnetAddress].compactMap({ $0 }) {
+                // runs on both — its Tailscale one. MEASURED: on mobile data
+                // the phone has no Wi-Fi address at all, and requiring one
+                // left its Tailscale address untried.
+                for host in [wireless.address, wireless.tailnetAddress].compactMap({ $0 }) {
                     if wireless.debuggingOn, let port = wireless.port { targets.append((phone.id, "\(host):\(port)")) }
                     if let port = phone.hotspotPort { targets.append((phone.id, "\(host):\(port)")) }
                 }
@@ -478,6 +487,7 @@ public final class ConduitEngine: ConduitCommands {
             linkedNow.insert(peer.id)
             publishLinkedPhones()
             tellPhoneWhereThisMacIs(peer)
+            askWhereAdbIs(peer)
             syncNotifications(with: peer)
             refreshClipboardStatus()
         }
@@ -527,6 +537,12 @@ public final class ConduitEngine: ConduitCommands {
                 guard let self, self.linkedNow.isEmpty else { return }
                 self.sendLinkHintToAttachedPhones()
             }
+        }
+        // From another network adb's port can only come from the phone
+        // itself, so ask it — now and then, while adb cannot reach it.
+        adbWhereTimer?.invalidate()
+        adbWhereTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.askLinkedPhonesWhereAdbIs() }
         }
         watchForGoingOffline()
     }
@@ -754,6 +770,68 @@ public final class ConduitEngine: ConduitCommands {
         ]), to: peer.id)
     }
 
+    // MARK: - Mirroring from anywhere
+
+    private func askLinkedPhonesWhereAdbIs() {
+        if store.link.tailnetAddress != nil { Task.detached { TailscalePath.refresh() } }
+        for peerID in linkedNow {
+            // Already reachable over Wi-Fi or Tailscale: nothing to ask.
+            if let phoneID = linkedPhoneIDs[peerID],
+               attached.values.contains(where: { $0.phoneID == phoneID && $0.transport == .wifi && $0.device.isReady }) {
+                continue
+            }
+            guard let peer = linkTrust?.peers[peerID] else { continue }
+            askWhereAdbIs(peer)
+        }
+    }
+
+    private func askWhereAdbIs(_ peer: LinkPeer) {
+        let command = Envelope.command(.adbWhere)
+        guard case .command(let requestID, _) = command.kind else { return }
+        adbWhereRequests[requestID] = peer.id
+        linkServer?.send(command, to: peer.id)
+    }
+
+    /// The phone said where its adb listens. Away from the Wi-Fi both share
+    /// — on a campus Wi-Fi that keeps devices apart, or another network
+    /// entirely — nothing else can tell this Mac Wireless debugging's port,
+    /// which moves whenever it restarts. Tailscale carries the rest.
+    private func adbFound(_ payload: [String: JSONValue]?, from peerID: String) {
+        guard let payload else { return }
+        let addresses: [String]
+        if case .array(let list)? = payload["addresses"] { addresses = list.compactMap(\.stringValue) } else { addresses = [] }
+        let tailnet = payload["tailnet"]?.stringValue ?? addresses.first(where: LinkAddresses.isTailnet)
+
+        // Which known phone this is: by an address Conduit saw over adb.
+        // A wrong guess cannot connect anyway — adb's answer is checked
+        // against the phone's serial before anything uses it.
+        let phoneID = linkedPhoneIDs[peerID]
+            ?? known.values.first(where: { phone in
+                [phone.wireless?.tailnetAddress, phone.wireless?.address].compactMap { $0 }.contains(where: addresses.contains)
+            })?.id
+            ?? (known.count == 1 ? known.keys.first : nil)
+        guard let phoneID, let previous = known[phoneID] else { return }
+        linkedPhoneIDs[peerID] = phoneID
+
+        let on = payload["wirelessDebugging"]?.boolValue ?? false
+        let port = payload["port"]?.intValue.flatMap { UInt16(exactly: $0) }
+        let wifi = payload["wifi"]?.stringValue
+        var wireless = previous.wireless ?? WirelessInfo(debuggingOn: on, address: nil, port: nil, checked: Date())
+        let changed = wireless.port != port || wireless.debuggingOn != on
+            || (tailnet != nil && wireless.tailnetAddress != tailnet)
+        wireless.debuggingOn = on
+        wireless.port = port
+        if let tailnet { wireless.tailnetAddress = tailnet }
+        if let wifi, port != nil { wireless.address = wifi }
+        wireless.checked = Date()
+        known[phoneID]?.wireless = wireless
+        guard changed else { return }
+        CoreLog.engine.notice("the phone said where adb is: \(port != nil ? "listening" : "not listening")")
+        saveKnownPhones()
+        publishPhones()
+        reconnector?.networkChanged()
+    }
+
     // MARK: - This Mac's screen on the phone
 
     private func startSharingScreen(_ payload: [String: JSONValue]?, requestID: String, with peer: LinkPeer) {
@@ -828,7 +906,7 @@ public final class ConduitEngine: ConduitCommands {
         if let config { server.send(config.frame, to: viewer.id) }
         let pending = server.pendingBytes(to: viewer.id)
         let behind = pending > screenRate.backlogLimit
-        if let bitrate = screenRate.observe(pending: pending, dropped: behind, at: Date()) {
+        if let bitrate = screenRate.observe(pending: pending, dropped: behind, bytes: frame.data.count, at: Date()) {
             CoreLog.engine.notice("screen bitrate now \(bitrate / 1000) kbit/s")
             macScreen.setBitrate(bitrate)
         }
@@ -1119,6 +1197,10 @@ public final class ConduitEngine: ConduitCommands {
     }
 
     private func linkAnswered(requestID: String, outcome: Envelope.Outcome, payload: [String: JSONValue]?) {
+        if let peerID = adbWhereRequests.removeValue(forKey: requestID) {
+            if case .success = outcome { adbFound(payload, from: peerID) }
+            return
+        }
         if requestID == notificationSyncID {
             notificationSyncID = nil
             notificationsSynced(outcome, payload: payload)
@@ -1617,6 +1699,10 @@ public final class ConduitEngine: ConduitCommands {
         mirroring?.phonesChanged()
         // Learn where the phone is now — its hotspot address among it.
         checkWireless(phoneID: phoneID, serial: serial)
+        // Over Tailscale, how: directly or through a relay.
+        if LinkAddresses.isTailnet(String(serial.prefix { $0 != ":" })) {
+            Task.detached { TailscalePath.refresh() }
+        }
     }
 
     // MARK: - Files

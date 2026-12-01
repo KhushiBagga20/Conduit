@@ -292,6 +292,7 @@ Notification { key, appID, appName, title?, text?, postedAt, clearable: Bool,
 | `input.text` | command | phone → Mac | `{ text }` — at most 4,096 characters |
 | `input.key` | command | phone → Mac | `{ key, modifiers? }` |
 | `link.hosts` | command | Mac → phone | `{ hosts: [String], port }` — where to reach this Mac from any network |
+| `adb.where` | command | Mac → phone | `{}` → `{ wirelessDebugging, port?, wifi?, tailnet?, addresses }` |
 
 **Notifications.** The phone decides what leaves it. It never sends an
 ongoing notification (media players, foreground services), a group summary,
@@ -354,6 +355,18 @@ keeps them with the Mac's identity and dials them when nothing nearer
 answers, first while it has a Tailscale address of its own. The handshake
 still decides who answers.
 
+Mirroring needs adb, which the Link does not carry. From another network the
+Mac asks `adb.where` — on `ready`, then every 30 seconds while it cannot
+reach the phone's adb. The phone answers whether Wireless debugging is on,
+its port if it is listening, its Wi-Fi and Tailscale addresses, and all its
+IPv4 addresses, so the Mac can tell which of its phones this is. Android
+gives apps no way to read Wireless debugging's port, so the phone knocks on
+its own ports over loopback and asks each that answers to start an adb
+session; only adbd's Wireless debugging port replies `STLS`. Nothing leaves
+the phone in that search, and it runs only on Wi-Fi, where Wireless
+debugging can listen. The Mac then dials the phone's Tailscale address, and
+checks adb's answer against the phone's serial before using it.
+
 **Files.** The phone sends one file at a time. `file.offer` names it and
 gives its exact size in bytes; `transferID` is an unsigned 32-bit number the
 phone chooses, unique on the connection; `index` and `count` place it in what
@@ -413,8 +426,9 @@ A config comes before the first picture and again whenever it changes. The
 Mac sends pictures only when the screen changed, and never queues more than
 the network takes: past half a second's backlog it drops pictures, and the
 next one it sends is whole. It starts at 1.5 Mbit/s and follows the link
-once a second — cut by two fifths when it fell behind, up by 15% while it
-kept up — between 0.25 Mbit/s and what the picture is worth. The phone does the same with its decoder, and asks for a
+once a second — cut by two fifths when it fell behind, up by 15% when it
+kept up while using most of the rate, so a still screen does not raise it —
+between 0.25 Mbit/s and what the picture is worth. The phone does the same with its decoder, and asks for a
 whole picture with `screen.keyframe` whenever it has lost its place.
 
 **`file` (5), phone → Mac.** Pieces of a file whose `file.offer` was

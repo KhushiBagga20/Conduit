@@ -47,6 +47,7 @@ public struct ActionName: RawRepresentable, Hashable, Sendable, CustomStringConv
     public static let inputText = ActionName("input.text")
     public static let inputKey = ActionName("input.key")
     public static let linkHosts = ActionName("link.hosts")
+    public static let adbWhere = ActionName("adb.where")
 }
 
 // MARK: - Events

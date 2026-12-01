@@ -47,15 +47,15 @@ share one connection.
 
 - With [Tailscale](https://tailscale.com) on both, the phone reaches the Mac
   from any network — checked with the cable out on a campus Wi-Fi that keeps
-  devices apart, through Tailscale's relay. See *From anywhere*, below.
+  devices apart, through Tailscale's relay — and the Mac mirrors the phone
+  from any network too: checked with the phone on mobile data. See *From
+  anywhere*, below.
 
 ### Built, not yet seen working end to end
 
 Phone notifications on the Mac (Android has not yet let a sideloaded
-Conduit read notifications), the clipboard both ways without mirroring, the
-phone as a trackpad, and mirroring the phone on the Mac from another network
-(it needs Wireless debugging's port, which only the cable tells the Mac
-today). Calls are next.
+Conduit read notifications), the clipboard both ways without mirroring, and
+the phone as a trackpad. Calls are next.
 
 ## One product, three interfaces
 
@@ -126,10 +126,22 @@ network, put both on the same [Tailscale](https://tailscale.com) tailnet:
    mobile data, a campus Wi-Fi, someone else's.
 
 Tailscale connects the two directly where the networks allow and through its
-relays where they do not; over a relay the Mac's screen comes through softer,
-as Conduit sends only what the link carries. Mirroring the phone on the Mac
-over Tailscale also needs Wireless debugging listening, which Android allows
-only on Wi-Fi — or adb's own port, from Devices → *Get Ready*.
+relays where they do not; over a relay everything comes through softer, as
+Conduit sends only what the link carries.
+
+Mirroring the phone on the Mac works over Tailscale too, through adb:
+
+- **Phone on Wi-Fi** — any Wi-Fi: the phone tells the Mac Wireless
+  debugging's port over the Link, and the Mac connects to its Tailscale
+  address.
+- **Phone on mobile data** — Android runs Wireless debugging only on Wi-Fi,
+  so this needs adb's own port: press Devices → *Get Ready* once while the
+  phone is plugged in. It stays open until the phone restarts, on every
+  network the phone joins; a computer it has never allowed still has to be
+  allowed on the phone.
+
+Over a relay the phone's screen comes at 720 pixels without sound; over a
+direct path, sharper. Conduit reads which from Tailscale itself.
 
 ## Contributing
 

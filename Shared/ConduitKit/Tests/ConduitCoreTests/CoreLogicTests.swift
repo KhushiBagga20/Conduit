@@ -260,6 +260,47 @@ struct ScrcpyServerTests {
 
         let wifi = ScrcpyServer.Configuration(serial: "10.0.0.5:37001", transport: .wifi, options: MirroringOptions())
         #expect(wifi.arguments.contains("max_size=1280"))
+        #expect(!wifi.isFarAway)
+    }
+
+    @Test("over Tailscale the picture is lighter and the sound stays on the phone")
+    func farAway() {
+        // Through a relay, or not known yet.
+        var far = ScrcpyServer.Configuration(serial: "100.70.1.2:37001", transport: .wifi, options: MirroringOptions())
+        #expect(far.isFarAway)
+        #expect(far.arguments.contains("video_bit_rate=350000"))
+        #expect(far.arguments.contains("max_size=720"))
+        #expect(far.arguments.contains("max_fps=24"))
+        #expect(far.arguments.contains("audio=false"))
+
+        // Directly.
+        far.tailscaleDirect = true
+        #expect(far.arguments.contains("video_bit_rate=2000000") && far.arguments.contains("max_size=1280"))
+        #expect(far.arguments.contains("max_fps=30") && far.arguments.contains("audio=false"))
+
+        // A lighter choice of the person's own is kept.
+        var light = MirroringOptions()
+        light.bitRate = 200_000
+        light.maxSize = 480
+        let lighter = ScrcpyServer.Configuration(serial: "100.70.1.2:37001", transport: .wifi, options: light)
+        #expect(lighter.arguments.contains("video_bit_rate=200000") && lighter.arguments.contains("max_size=480"))
+
+        let usb = ScrcpyServer.Configuration(serial: "RZ123", transport: .usb, options: MirroringOptions())
+        #expect(!usb.isFarAway && usb.arguments.contains("audio=true"))
+    }
+
+    @Test("Tailscale's own status says which peers it reaches directly")
+    func tailscalePath() {
+        let status = Data("""
+        {"Peer": {
+          "a": {"TailscaleIPs": ["100.70.1.2", "fd7a::1"], "CurAddr": "", "Relay": "bom"},
+          "b": {"TailscaleIPs": ["100.70.1.3"], "CurAddr": "192.0.2.10:41641", "Relay": "bom"}
+        }}
+        """.utf8)
+        let paths = TailscalePath.parse(status)
+        #expect(paths["100.70.1.2"] == false && paths["fd7a::1"] == false)
+        #expect(paths["100.70.1.3"] == true)
+        #expect(TailscalePath.parse(Data("not json".utf8)).isEmpty)
     }
 
     @Test("options saved by an older build decode with defaults for new keys")

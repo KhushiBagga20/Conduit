@@ -184,8 +184,11 @@ final class MirroringController {
         server?.stop()
 
         let options = self.options()
-        let configuration = ScrcpyServer.Configuration(serial: target.serial, transport: target.transport,
+        var configuration = ScrcpyServer.Configuration(serial: target.serial, transport: target.transport,
                                                        options: options)
+        if configuration.isFarAway, let colon = target.serial.lastIndex(of: ":") {
+            configuration.tailscaleDirect = TailscalePath.isDirect(String(target.serial[..<colon]))
+        }
         let server = ScrcpyServer(adb: adb, configuration: configuration)
         self.server = server
         currentTarget = target

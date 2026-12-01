@@ -49,6 +49,25 @@ final class ScrcpyServer {
         /// A server for the clipboard alone — see `clipboardArguments`.
         var clipboardOnly = false
 
+        /// Reached over Tailscale — perhaps through a relay on another
+        /// continent — rather than a network in the same room.
+        var isFarAway: Bool {
+            guard let colon = serial.lastIndex(of: ":") else { return false }
+            return LinkAddresses.isTailnet(String(serial[..<colon]))
+        }
+
+        /// Over Tailscale, whether its path to the phone is direct; nil when
+        /// unknown, which is treated as a relay.
+        var tailscaleDirect: Bool?
+
+        /// What Tailscale's relays keep up with: MEASURED, 0.47 Mbit/s of
+        /// plain TCP from a phone on mobile data, and adb half that. A
+        /// phone's screen stays readable at 720 pixels. A direct path gets
+        /// a sharper picture.
+        var farBitRate: Int { tailscaleDirect == true ? 2_000_000 : 350_000 }
+        var farMaxSize: Int { tailscaleDirect == true ? 1280 : 720 }
+        var farFPS: Int { tailscaleDirect == true ? 30 : 24 }
+
         /// The server command line, verified against scrcpy v4.1's
         /// Options.java. `scid` is parsed as hex and must fit in 31 bits.
         var arguments: [String] {
@@ -57,13 +76,14 @@ final class ScrcpyServer {
                 "scid=\(String(format: "%08x", scid))",
                 "log_level=info",
                 "video=true",
-                "audio=\(options.audio)",
+                // Raw audio alone is 1.5 Mbit/s, more than a relay carries.
+                "audio=\(options.audio && !isFarAway)",
                 "audio_codec=raw",
                 "control=\(control)",
                 "tunnel_forward=true",
-                "video_bit_rate=\(options.effectiveBitRate)",
-                "max_size=\(options.maxSize(over: transport))",
-                "max_fps=\(options.maxFPS)",
+                "video_bit_rate=\(isFarAway ? min(options.effectiveBitRate, farBitRate) : options.effectiveBitRate)",
+                "max_size=\(isFarAway ? min(options.maxSize(over: transport), farMaxSize) : options.maxSize(over: transport))",
+                "max_fps=\(isFarAway ? min(options.maxFPS, farFPS) : options.maxFPS)",
                 // keep_active signals user activity, so the phone does not
                 // sleep mid-session on any transport. stay_awake is never
                 // used. MEASURED: it rewrites "stay awake while charging",
