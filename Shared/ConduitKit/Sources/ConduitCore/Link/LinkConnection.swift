@@ -34,6 +34,8 @@ final class LinkConnection {
 
     /// The phone on the other end, once the handshake has proved it.
     var peerID: String? { peer?.id }
+    /// Bytes handed to the network and not yet sent: how far behind it is.
+    private(set) var pendingBytes = 0
 
     private let connection: NWConnection
     private let handshake: LinkHandshake
@@ -238,8 +240,12 @@ final class LinkConnection {
                 return
             }
         }
-        connection.send(content: Frame(channel: channel, type: type, payload: body).encoded(),
-                        completion: .contentProcessed { _ in })
+        let encoded = Frame(channel: channel, type: type, payload: body).encoded()
+        pendingBytes += encoded.count
+        connection.send(content: encoded, completion: .contentProcessed { [weak self] _ in
+            // The connection runs on the main queue.
+            MainActor.assumeIsolated { self?.pendingBytes -= encoded.count }
+        })
     }
 
     private func finish(_ error: ProtocolError?) {

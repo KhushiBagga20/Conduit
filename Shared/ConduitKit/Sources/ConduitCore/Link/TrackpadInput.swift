@@ -34,6 +34,9 @@ final class TrackpadInput {
     var sensitivity: Double = 1.6
     /// Content follows the fingers, as macOS does by default.
     var naturalScrolling = true
+    /// The screen the phone is showing, in event coordinates: where its taps
+    /// land. Nil while it shows none.
+    var absoluteArea: CGRect?
 
     private var buttonsDown: Set<PointerButton> = []
     private var lastClick: (button: PointerButton, at: Date, count: Int64) = (.left, .distantPast, 0)
@@ -47,10 +50,83 @@ final class TrackpadInput {
         case let .scroll(dx, dy):
             scroll(dx: Double(dx), dy: Double(dy))
         case .key:
-            // The layout is in the spec; nothing sends these yet.
-            CoreLog.engine.debug("ignoring a key from the phone's trackpad")
+            // The phone's volume keys; the engine sets the volume itself.
+            break
+        case let .pointerAt(x, y):
+            move(toX: x, y: y)
         }
     }
+
+    /// A tap on the picture of this Mac's screen: the pointer goes exactly
+    /// there, dragging whatever button is held.
+    private func move(toX x: UInt16, y: UInt16) {
+        guard let area = absoluteArea else { return }
+        let to = CGPoint(x: min(area.minX + area.width * Double(x) / 65535, area.maxX - 1),
+                         y: min(area.minY + area.height * Double(y) / 65535, area.maxY - 1))
+        let type: CGEventType = buttonsDown.contains(.left) ? .leftMouseDragged
+            : buttonsDown.contains(.right) ? .rightMouseDragged
+            : buttonsDown.contains(.middle) ? .otherMouseDragged : .mouseMoved
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: to,
+                mouseButton: cgButton(buttonsDown.first ?? .left))?.post(tap: .cghidEventTap)
+    }
+
+    // MARK: - Keyboard
+
+    /// Text from the phone's keyboard, typed as it is — any language, any
+    /// symbol — rather than as key presses for one layout.
+    func type(_ text: String) {
+        let units = Array(text.utf16)
+        // Events carry at most twenty characters each.
+        for start in stride(from: 0, to: units.count, by: 20) {
+            let chunk = Array(units[start ..< min(start + 20, units.count)])
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
+                event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                event.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    /// A key with no text of its own — Return, an arrow — or a shortcut such
+    /// as Command-C. False for a key Conduit does not know.
+    func press(_ name: String, modifiers: [String]) -> Bool {
+        guard let code = Self.keyCodes[name.lowercased()] else { return false }
+        var flags: CGEventFlags = []
+        for modifier in modifiers {
+            switch modifier.lowercased() {
+            case "command": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "option": flags.insert(.maskAlternate)
+            case "control": flags.insert(.maskControl)
+            default: break
+            }
+        }
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
+            event.flags = flags
+            event.post(tap: .cghidEventTap)
+        }
+        return true
+    }
+
+    /// Virtual key codes from the US layout, as Carbon's kVK_ names give
+    /// them: special keys, and letters and digits for shortcuts.
+    private static let keyCodes: [String: CGKeyCode] = {
+        var codes: [String: CGKeyCode] = [
+            "return": 0x24, "tab": 0x30, "space": 0x31, "delete": 0x33, "escape": 0x35,
+            "forwarddelete": 0x75, "home": 0x73, "end": 0x77, "pageup": 0x74, "pagedown": 0x79,
+            "left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E,
+        ]
+        let letters: [(String, CGKeyCode)] = [
+            ("a", 0x00), ("s", 0x01), ("d", 0x02), ("f", 0x03), ("h", 0x04), ("g", 0x05), ("z", 0x06), ("x", 0x07),
+            ("c", 0x08), ("v", 0x09), ("b", 0x0B), ("q", 0x0C), ("w", 0x0D), ("e", 0x0E), ("r", 0x0F), ("y", 0x10),
+            ("t", 0x11), ("1", 0x12), ("2", 0x13), ("3", 0x14), ("4", 0x15), ("6", 0x16), ("5", 0x17), ("9", 0x19),
+            ("7", 0x1A), ("8", 0x1C), ("0", 0x1D), ("o", 0x1F), ("u", 0x20), ("i", 0x22), ("p", 0x23), ("l", 0x25),
+            ("j", 0x26), ("k", 0x28), ("n", 0x2D), ("m", 0x2E),
+        ]
+        for (name, code) in letters { codes[name] = code }
+        return codes
+    }()
 
     /// Lets go of anything the phone was holding — when it disconnects, or
     /// when the person turns the trackpad off. A button left down would

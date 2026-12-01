@@ -38,6 +38,15 @@ public struct ActionName: RawRepresentable, Hashable, Sendable, CustomStringConv
     public static let fileOffer = ActionName("file.offer")
     public static let fileFinish = ActionName("file.finish")
     public static let fileCancel = ActionName("file.cancel")
+    public static let macLevels = ActionName("mac.levels")
+    public static let macVolume = ActionName("mac.volume")
+    public static let macBrightness = ActionName("mac.brightness")
+    public static let screenStart = ActionName("screen.start")
+    public static let screenStop = ActionName("screen.stop")
+    public static let screenKeyframe = ActionName("screen.keyframe")
+    public static let inputText = ActionName("input.text")
+    public static let inputKey = ActionName("input.key")
+    public static let linkHosts = ActionName("link.hosts")
 }
 
 // MARK: - Events

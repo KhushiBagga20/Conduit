@@ -18,6 +18,7 @@ public enum InputType: UInt8, Sendable, CaseIterable {
     case pointerButton = 1
     case scroll = 2
     case key = 3
+    case pointerAt = 4
 }
 
 public enum PointerButton: UInt8, Sendable {
@@ -39,6 +40,10 @@ public enum InputEvent: Sendable, Equatable {
     case button(PointerButton, down: Bool)
     case scroll(dx: Int16, dy: Int16)
     case key(PhoneKey, down: Bool)
+    /// Absolute position on the Mac screen the phone is showing, each 0–65535
+    /// across it — for a tap on the Mac's picture, where relative movement
+    /// would land somewhere else.
+    case pointerAt(x: UInt16, y: UInt16)
 
     public var frame: Frame {
         var w = ByteWriter()
@@ -52,6 +57,8 @@ public enum InputEvent: Sendable, Equatable {
             type = .scroll; w.i16(dx); w.i16(dy)
         case let .key(key, down):
             type = .key; w.u16(key.rawValue); w.u8(down ? 1 : 0)
+        case let .pointerAt(x, y):
+            type = .pointerAt; w.u16(x); w.u16(y)
         }
         return Frame(channel: .input, type: type.rawValue, payload: w.data)
     }
@@ -73,6 +80,9 @@ public enum InputEvent: Sendable, Equatable {
         case .key:
             guard let raw = r.u16(), let key = PhoneKey(rawValue: raw), let down = r.u8() else { return nil }
             self = .key(key, down: down != 0)
+        case .pointerAt:
+            guard let x = r.u16(), let y = r.u16() else { return nil }
+            self = .pointerAt(x: x, y: y)
         }
     }
 }
@@ -105,6 +115,75 @@ public struct Vibration: Sendable, Equatable {
         var r = ByteReader(frame.payload)
         guard let duration = r.u16(), let amplitude = r.u8() else { return nil }
         self.init(durationMs: duration, amplitude: amplitude)
+    }
+}
+
+// MARK: - Media (Mac → phone)
+
+public enum MediaType: UInt8, Sendable, CaseIterable {
+    case videoConfig = 0
+    case videoFrame = 1
+}
+
+/// What the phone needs before it can decode the Mac's screen: the picture's
+/// size and the H.264 parameter sets (SPS and PPS, in Annex B). Sent first,
+/// and again whenever they change.
+public struct VideoConfig: Sendable, Equatable {
+    public static let codecH264: UInt8 = 0
+
+    public var width: UInt16
+    public var height: UInt16
+    public var codec: UInt8
+    public var parameterSets: Data
+
+    public init(width: UInt16, height: UInt16, codec: UInt8 = VideoConfig.codecH264, parameterSets: Data) {
+        self.width = width
+        self.height = height
+        self.codec = codec
+        self.parameterSets = parameterSets
+    }
+
+    public var frame: Frame {
+        var w = ByteWriter()
+        w.u16(width)
+        w.u16(height)
+        w.u8(codec)
+        return Frame(channel: .media, type: MediaType.videoConfig.rawValue, payload: w.data + parameterSets)
+    }
+
+    public init?(frame: Frame) {
+        guard frame.channel == .media, frame.type == MediaType.videoConfig.rawValue else { return nil }
+        var r = ByteReader(frame.payload)
+        guard let width = r.u16(), let height = r.u16(), let codec = r.u8() else { return nil }
+        self.init(width: width, height: height, codec: codec, parameterSets: frame.payload.dropFirst(5))
+    }
+}
+
+/// One encoded picture of the Mac's screen, in Annex B.
+public struct VideoFrame: Sendable, Equatable {
+    public var isKeyframe: Bool
+    /// When it was captured, in microseconds on the Mac's clock.
+    public var presentationMicros: UInt64
+    public var data: Data
+
+    public init(isKeyframe: Bool, presentationMicros: UInt64, data: Data) {
+        self.isKeyframe = isKeyframe
+        self.presentationMicros = presentationMicros
+        self.data = data
+    }
+
+    public var frame: Frame {
+        var w = ByteWriter()
+        w.u8(isKeyframe ? 1 : 0)
+        w.u64(presentationMicros)
+        return Frame(channel: .media, type: MediaType.videoFrame.rawValue, payload: w.data + data)
+    }
+
+    public init?(frame: Frame) {
+        guard frame.channel == .media, frame.type == MediaType.videoFrame.rawValue else { return nil }
+        var r = ByteReader(frame.payload)
+        guard let flags = r.u8(), let pts = r.u64() else { return nil }
+        self.init(isKeyframe: flags & 1 != 0, presentationMicros: pts, data: frame.payload.dropFirst(9))
     }
 }
 

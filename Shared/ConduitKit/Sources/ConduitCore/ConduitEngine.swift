@@ -59,6 +59,14 @@ public final class ConduitEngine: ConduitCommands {
     private let ringer = MacRinger()
     /// Phones this Mac reached through their own hotspot at the last look.
     private var overHotspot: Set<String> = []
+    /// This Mac's screen, while a phone is looking at it.
+    private let macScreen = MacScreen()
+    private var screenViewer: LinkPeer?
+    /// Pictures were dropped while the network was behind; the phone needs a
+    /// whole one before the next will decode.
+    private var screenNeedsKeyframe = false
+    /// How fast the link to the phone turns out to be, found as pictures go.
+    private var screenRate = ScreenRate(maximum: 8_000_000)
     private let trackpad = TrackpadInput()
     /// Files the phone sends over the Link; when this Mac gives up on one,
     /// the phone is told to stop sending it.
@@ -202,8 +210,12 @@ public final class ConduitEngine: ConduitCommands {
             return known.values.flatMap { phone -> [(phoneID: String, target: String)] in
                 guard let wireless = phone.wireless, let address = wireless.address else { return [] }
                 var targets: [(phoneID: String, target: String)] = []
-                if wireless.debuggingOn, let port = wireless.port { targets.append((phone.id, "\(address):\(port)")) }
-                if let port = phone.hotspotPort { targets.append((phone.id, "\(address):\(port)")) }
+                // Its Wi-Fi address, then — from any network, while Tailscale
+                // runs on both — its Tailscale one.
+                for host in [address, wireless.tailnetAddress].compactMap({ $0 }) {
+                    if wireless.debuggingOn, let port = wireless.port { targets.append((phone.id, "\(host):\(port)")) }
+                    if let port = phone.hotspotPort { targets.append((phone.id, "\(host):\(port)")) }
+                }
                 return targets
             }
         }
@@ -465,6 +477,7 @@ public final class ConduitEngine: ConduitCommands {
             store.record(ActivityEvent(kind: .phoneConnected, title: "\(peer.name) is linked to this Mac"))
             linkedNow.insert(peer.id)
             publishLinkedPhones()
+            tellPhoneWhereThisMacIs(peer)
             syncNotifications(with: peer)
             refreshClipboardStatus()
         }
@@ -488,6 +501,7 @@ public final class ConduitEngine: ConduitCommands {
             if let peer {
                 linkedNow.remove(peer.id)
                 fileReceiver.peerLeft(peer.id)
+                if screenViewer?.id == peer.id { stopSharingScreen() }
             }
             // The phone's notifications belong to the phone: when it goes,
             // what this Mac is showing goes with it.
@@ -586,6 +600,8 @@ public final class ConduitEngine: ConduitCommands {
             let online = path.status == .satisfied
             Task { @MainActor [weak self] in
                 self?.networkChanged(online: online)
+                // Tailscale coming up or going away is a path change too.
+                self?.refreshTailnet()
                 if online { self?.reconnector?.networkChanged() }
             }
         }
@@ -670,6 +686,24 @@ public final class ConduitEngine: ConduitCommands {
         case .command(let requestID, let action) where action == .fileCancel:
             fileReceiver.cancel(envelope.payload, from: peer)
             linkServer?.send(Envelope.success(to: requestID), to: peer.id)
+        case .command(let requestID, let action) where action == .macLevels:
+            linkServer?.send(Envelope.success(to: requestID, payload: MacLevels.read().payload), to: peer.id)
+        case .command(let requestID, let action) where action == .macVolume:
+            CoreLog.engine.notice("the phone changed this Mac's volume")
+            answer(requestID, MacLevels.applyVolume(envelope.payload), to: peer)
+        case .command(let requestID, let action) where action == .macBrightness:
+            CoreLog.engine.notice("the phone changed this Mac's brightness")
+            answer(requestID, MacLevels.applyBrightness(envelope.payload), to: peer)
+        case .command(let requestID, let action) where action == .screenStart:
+            startSharingScreen(envelope.payload, requestID: requestID, with: peer)
+        case .command(let requestID, let action) where action == .screenStop:
+            if screenViewer?.id == peer.id { stopSharingScreen() }
+            linkServer?.send(Envelope.success(to: requestID), to: peer.id)
+        case .command(let requestID, let action) where action == .screenKeyframe:
+            if screenViewer?.id == peer.id { macScreen.sendKeyframe() }
+            linkServer?.send(Envelope.success(to: requestID), to: peer.id)
+        case .command(let requestID, let action) where action == .inputText || action == .inputKey:
+            typeFromPhone(action, envelope.payload, requestID: requestID, from: peer)
         case .response(let requestID, let outcome):
             linkAnswered(requestID: requestID, outcome: outcome, payload: envelope.payload)
         case .command(let requestID, let action):
@@ -685,6 +719,158 @@ public final class ConduitEngine: ConduitCommands {
     private func answer(_ requestID: String, _ result: Result<Void, ProtocolError>, to peer: LinkPeer) {
         switch result {
         case .success: linkServer?.send(Envelope.success(to: requestID), to: peer.id)
+        case .failure(let error): linkServer?.send(Envelope.failure(to: requestID, error), to: peer.id)
+        }
+    }
+
+    // MARK: - From anywhere
+
+    /// Looks again for Tailscale on this Mac — at launch, and whenever the
+    /// network changes, since it can be switched on or off at any time.
+    private func refreshTailnet() {
+        let address = LinkAddresses.tailnet().first
+        guard address != store.link.tailnetAddress else { return }
+        store.link.tailnetAddress = address
+        store.link.tailnetName = nil
+        guard let address else { return }
+        CoreLog.engine.notice("Tailscale is running on this Mac")
+        Task { [weak self] in
+            let name = await Task.detached { LinkAddresses.tailnetName(of: address) }.value
+            guard let self, store.link.tailnetAddress == address else { return }
+            store.link.tailnetName = name
+        }
+        for peer in linkTrust.map({ Array($0.peers.values) }) ?? [] where linkedNow.contains(peer.id) {
+            tellPhoneWhereThisMacIs(peer)
+        }
+    }
+
+    /// Tell a linked phone this Mac's Tailscale address, so it can dial it
+    /// from any network later — away from this Wi-Fi, on mobile data.
+    private func tellPhoneWhereThisMacIs(_ peer: LinkPeer) {
+        let hosts = LinkAddresses.tailnet()
+        guard !hosts.isEmpty, let port = store.link.port else { return }
+        linkServer?.send(Envelope.command(.linkHosts, payload: [
+            "hosts": .array(hosts.map(JSONValue.string)), "port": .int(Int64(port)),
+        ]), to: peer.id)
+    }
+
+    // MARK: - This Mac's screen on the phone
+
+    private func startSharingScreen(_ payload: [String: JSONValue]?, requestID: String, with peer: LinkPeer) {
+        guard MacScreen.isAllowed else {
+            MacScreen.askForPermission()
+            store.record(ActivityEvent(kind: .permissionRequired, title: "Allow Conduit to show this Mac's screen",
+                                       detail: "System Settings → Privacy & Security → Screen & System Audio Recording → turn on Conduit, then try again on the phone."))
+            linkServer?.send(Envelope.failure(to: requestID, ProtocolError(.permissionDenied,
+                "On the Mac, turn on Conduit in System Settings → Privacy & Security → Screen & System Audio Recording, then try again.")),
+                to: peer.id)
+            return
+        }
+        if let viewer = screenViewer, viewer.id != peer.id {
+            linkServer?.send(Envelope.failure(to: requestID, ProtocolError(.busy, "Another phone is looking at this Mac's screen.")),
+                             to: peer.id)
+            return
+        }
+        let maxWidth = Int(payload?["maxWidth"]?.intValue ?? 1920)
+        let maxHeight = Int(payload?["maxHeight"]?.intValue ?? 1920)
+        let fps = Int(payload?["fps"]?.intValue ?? 30)
+        macScreen.onFrame = { [weak self] config, frame in self?.sendScreen(config, frame) }
+        macScreen.onStopped = { [weak self] reason in
+            guard let self, let viewer = screenViewer else { return }
+            linkServer?.send(Envelope.command(.screenStop, payload: ["reason": .string(reason)]), to: viewer.id)
+            stopSharingScreen()
+        }
+        Task {
+            do {
+                // The phone's own screen caps the picture; past 2560 pixels
+                // it is only more to send.
+                let started = try await macScreen.start(maxWidth: min(maxWidth, 2560), maxHeight: min(maxHeight, 2560), fps: fps)
+                screenViewer = peer
+                screenNeedsKeyframe = false
+                screenRate = ScreenRate(maximum: started.maximumBitrate)
+                trackpad.absoluteArea = macScreen.displayBounds
+                store.link.screenViewer = peer.name
+                refreshTrackpadPermission()
+                let control = store.preferences.phoneTrackpad && store.link.trackpadTrusted
+                store.record(ActivityEvent(kind: .mirroringStarted, title: "\(peer.name) is looking at this Mac's screen",
+                                           detail: control ? "It can control it too." : "It can only look: allow Conduit in Accessibility to let it control the Mac."))
+                linkServer?.send(Envelope.success(to: requestID, payload: [
+                    "width": .int(Int64(started.width)), "height": .int(Int64(started.height)), "control": .bool(control),
+                ]), to: peer.id)
+            } catch {
+                let message = (error as? ProtocolError)?.message ?? error.localizedDescription
+                store.record(ActivityEvent(kind: .error, title: "Couldn't show this Mac's screen", detail: message))
+                linkServer?.send(Envelope.failure(to: requestID, ProtocolError(.internal, message)), to: peer.id)
+            }
+        }
+    }
+
+    public func stopSharingScreen() {
+        guard let viewer = screenViewer else { return }
+        macScreen.stop()
+        screenViewer = nil
+        trackpad.absoluteArea = nil
+        trackpad.releaseEverything()
+        store.link.screenViewer = nil
+        store.record(ActivityEvent(kind: .mirroringStopped, title: "\(viewer.name) stopped looking at this Mac's screen"))
+    }
+
+    /// Pictures go out as fast as the network takes them. Queueing what it
+    /// cannot take turns a slow network into seconds of lag, so past half a
+    /// second's backlog pictures are dropped instead — and the next one sent
+    /// is whole, so the phone's decoder never works from a gap. Meanwhile
+    /// the encoder's bitrate follows the link: down at once when it falls
+    /// behind, up slowly while it keeps up: a relay across the internet —
+    /// Tailscale's, between two devices a campus Wi-Fi keeps apart — carries
+    /// a fraction of what Wi-Fi in the same room does.
+    private func sendScreen(_ config: VideoConfig?, _ frame: VideoFrame) {
+        guard let viewer = screenViewer, let server = linkServer else { return }
+        if let config { server.send(config.frame, to: viewer.id) }
+        let pending = server.pendingBytes(to: viewer.id)
+        let behind = pending > screenRate.backlogLimit
+        if let bitrate = screenRate.observe(pending: pending, dropped: behind, at: Date()) {
+            CoreLog.engine.notice("screen bitrate now \(bitrate / 1000) kbit/s")
+            macScreen.setBitrate(bitrate)
+        }
+        if behind || (screenNeedsKeyframe && !frame.isKeyframe) {
+            if !screenNeedsKeyframe { CoreLog.engine.debug("the network is behind; dropping pictures") }
+            screenNeedsKeyframe = true
+            macScreen.keyframeNext()
+            return
+        }
+        screenNeedsKeyframe = false
+        server.send(frame.frame, to: viewer.id)
+    }
+
+    /// Typing from the phone's keyboard: text as it is, and keys that have
+    /// none — Return, the arrows, shortcuts.
+    private func typeFromPhone(_ action: ActionName, _ payload: [String: JSONValue]?, requestID: String, from peer: LinkPeer) {
+        refreshTrackpadPermission()
+        guard store.preferences.phoneTrackpad, store.link.trackpadTrusted else {
+            linkServer?.send(Envelope.failure(to: requestID, ProtocolError(.permissionDenied,
+                "This Mac doesn't let the phone control it yet: allow Conduit in System Settings → Privacy & Security → Accessibility.")),
+                to: peer.id)
+            return
+        }
+        var handled = true
+        if action == .inputText, let text = payload?["text"]?.stringValue, !text.isEmpty, text.count <= 4096 {
+            trackpad.type(text)
+        } else if action == .inputKey, let key = payload?["key"]?.stringValue {
+            let modifiers: [String]
+            if case .array(let list)? = payload?["modifiers"] { modifiers = list.compactMap(\.stringValue) } else { modifiers = [] }
+            handled = trackpad.press(key, modifiers: modifiers)
+        } else {
+            handled = false
+        }
+        linkServer?.send(handled ? Envelope.success(to: requestID)
+                                 : Envelope.failure(to: requestID, ProtocolError(.invalidRequest, "Conduit doesn't know that key.")),
+                         to: peer.id)
+    }
+
+    /// The phone's answer is the Mac's levels as they now are.
+    private func answer(_ requestID: String, _ result: Result<MacLevels.Levels, ProtocolError>, to peer: LinkPeer) {
+        switch result {
+        case .success(let levels): linkServer?.send(Envelope.success(to: requestID, payload: levels.payload), to: peer.id)
         case .failure(let error): linkServer?.send(Envelope.failure(to: requestID, error), to: peer.id)
         }
     }
@@ -778,6 +964,12 @@ public final class ConduitEngine: ConduitCommands {
     /// Input from the phone's trackpad screen. It moves this Mac's pointer
     /// only while the person allows it and macOS trusts Conduit.
     private func phoneInput(_ event: InputEvent, from peer: LinkPeer) {
+        // The phone's volume keys set this Mac's volume, which needs no
+        // Accessibility permission and no trackpad.
+        if case .key(let key, let down) = event {
+            if down { MacLevels.step(up: key == .volumeUp) }
+            return
+        }
         guard store.preferences.phoneTrackpad else { return }
 
         // Asking macOS whether Conduit is trusted talks to the system, and
@@ -1197,11 +1389,15 @@ public final class ConduitEngine: ConduitCommands {
             // Checked from somewhere else — the phone's hotspot — says
             // nothing about its Wi-Fi: keep what was measured there.
             if reachable == nil, previous?.address == probe.wifiAddress { reachable = previous?.reachable }
-            known[phoneID]?.wireless = WirelessInfo(debuggingOn: probe.debuggingOn, address: probe.wifiAddress,
-                                                    port: probe.port, checked: Date(), reachable: reachable,
-                                                    wifiSharing: probe.wifiSharing,
-                                                    hotspotAddress: probe.hotspotAddress
-                                                        ?? known[phoneID]?.wireless?.hotspotAddress)
+            // Built first, then stored: MEASURED, reading `known` inside the
+            // assignment to it is a simultaneous access, and Swift stops the
+            // app rather than allow it — whenever the phone had no hotspot.
+            let wireless = WirelessInfo(debuggingOn: probe.debuggingOn, address: probe.wifiAddress,
+                                        port: probe.port, checked: Date(), reachable: reachable,
+                                        wifiSharing: probe.wifiSharing,
+                                        hotspotAddress: probe.hotspotAddress ?? previous?.hotspotAddress,
+                                        tailnetAddress: probe.tailnetAddress ?? previous?.tailnetAddress)
+            known[phoneID]?.wireless = wireless
             saveKnownPhones()
             publishPhones()
             if reachable == false, !wasKeptApart {
@@ -1323,6 +1519,12 @@ public final class ConduitEngine: ConduitCommands {
                 var phone = phone
                 phone.wifi = wifiReachability(for: phone)
                 phone.sharesWiFi = known[phone.id]?.wireless?.wifiSharing == true
+                if let tailnet = known[phone.id]?.wireless?.tailnetAddress {
+                    phone.tailnetAddress = tailnet
+                    phone.isOverTailnet = attached.values.contains {
+                        $0.phoneID == phone.id && $0.device.isReady && $0.device.serial.hasPrefix("\(tailnet):")
+                    }
+                }
                 return phone
             }
         noticeLeavingHotspot()

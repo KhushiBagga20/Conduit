@@ -15,6 +15,9 @@ object LinkHub {
 
     data class PairingPrompt(val code: String, val macName: String)
 
+    /** The linked Mac's volume and brightness, 0–100; null where the Mac can't change one. */
+    data class MacLevels(val volume: Int?, val muted: Boolean?, val brightness: Int?)
+
     /** Files on their way to the Mac: which one of how many, and how far along in all. */
     data class Sending(val file: Int, val files: Int, val fraction: Float)
 
@@ -39,7 +42,16 @@ object LinkHub {
         /** Android is handing Conduit this phone's notifications. */
         val notificationsOn: Boolean = false,
         val sending: Sending? = null,
+        val macLevels: MacLevels? = null,
+        /** The address the link runs over right now. */
+        val connectedHost: String? = null,
     )
+
+    /** Tailscale's addresses, 100.64.0.0/10: reachable from any network. */
+    fun isTailnet(host: String?): Boolean {
+        val octets = host?.split('.')?.mapNotNull(String::toIntOrNull) ?: return false
+        return octets.size == 4 && octets[0] == 100 && octets[1] in 64..127
+    }
 
     private val mutable = MutableStateFlow(State())
     val state: StateFlow<State> = mutable

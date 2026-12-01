@@ -56,9 +56,35 @@
       "type": 0,
       "payloadHex": "0000000700000000000100006869",
       "frameHex": "05000000000e0000000700000000000100006869"
+    },
+    {
+      "name": "input pointer at x=32768 y=16384",
+      "channel": 1,
+      "type": 4,
+      "payloadHex": "80004000",
+      "frameHex": "01040000000480004000"
+    },
+    {
+      "name": "media video config 1920x1080 H.264, parameter sets 00000001 67",
+      "channel": 4,
+      "type": 0,
+      "payloadHex": "07800438000000000167",
+      "frameHex": "04000000000a07800438000000000167"
+    },
+    {
+      "name": "media video frame: keyframe at 1 s, data 00000001 65",
+      "channel": 4,
+      "type": 1,
+      "payloadHex": "0100000000000f42400000000165",
+      "frameHex": "04010000000e0100000000000f42400000000165"
     }
   ],
   "rejected": [
+    {
+      "name": "unknown type 2 on media",
+      "hex": "040200000000",
+      "reason": "unknown_type"
+    },
     {
       "name": "unknown channel 9",
       "hex": "090000000000",

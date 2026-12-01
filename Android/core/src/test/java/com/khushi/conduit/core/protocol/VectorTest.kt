@@ -131,6 +131,30 @@ class VectorTest {
     }
 
     @Test
+    fun theMacScreenAndTapsOnItMatchTheVectorBytes() {
+        assertTrue(InputEvent.PointerAt(32768, 16384).toFrame().encode().contentEquals(hex("01040000000480004000")))
+        assertEquals(InputEvent.PointerAt(65535, 0), InputEvent.from(InputEvent.PointerAt(65535, 0).toFrame()))
+
+        val config = VideoConfig.from(Frame(LinkChannel.MEDIA, MediaType.VIDEO_CONFIG, hex("07800438000000000167")))!!
+        assertEquals(1920, config.width)
+        assertEquals(1080, config.height)
+        assertTrue(config.parameterSets.contentEquals(hex("0000000167")))
+
+        val frame = VideoFrame.from(Frame(LinkChannel.MEDIA, MediaType.VIDEO_FRAME, hex("0100000000000f42400000000165")))!!
+        assertTrue(frame.isKeyframe)
+        assertEquals(1_000_000L, frame.presentationMicros)
+        assertTrue(frame.data.contentEquals(hex("0000000165")))
+        assertNull(VideoFrame.from(Frame(LinkChannel.MEDIA, MediaType.VIDEO_FRAME, ByteArray(8))))
+
+        // Split for the decoder at the start codes: SPS (type 7), then PPS (type 8).
+        val sets = VideoConfig(1920, 1080, 0, hex("00000001676400 1f 0000000168ee3c".replace(" ", "")))
+        val (sps, pps) = sets.spsAndPps()
+        assertTrue(sps!!.contentEquals(hex("000000016764001f")))
+        assertTrue(pps!!.contentEquals(hex("0000000168ee3c")))
+        assertNull(VideoConfig(1, 1, 0, hex("0000000165")).spsAndPps().first)
+    }
+
+    @Test
     fun fileChunksMatchTheVectorBytes() {
         val chunk = FileChunk(7, 65_536, "hi".encodeToByteArray())
         assertTrue(chunk.toFrame().encode().contentEquals(hex("05000000000e0000000700000000000100006869")))

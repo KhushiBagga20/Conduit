@@ -178,6 +178,21 @@ struct BinaryMessageTests {
         #expect(FileChunk(frame: Frame(channel: .file, type: 0, payload: Data(count: 11))) == nil)
     }
 
+    @Test("the Mac's screen and taps on it match the vector bytes")
+    func remoteScreen() {
+        #expect(InputEvent.pointerAt(x: 32768, y: 16384).frame.encoded() == Data(hex: "01040000000480004000"))
+        #expect(InputEvent(frame: InputEvent.pointerAt(x: .max, y: 0).frame) == .pointerAt(x: .max, y: 0))
+
+        let config = VideoConfig(width: 1920, height: 1080, parameterSets: Data(hex: "0000000167")!)
+        #expect(config.frame.encoded() == Data(hex: "04000000000a07800438000000000167"))
+        #expect(VideoConfig(frame: config.frame) == config)
+
+        let frame = VideoFrame(isKeyframe: true, presentationMicros: 1_000_000, data: Data(hex: "0000000165")!)
+        #expect(frame.frame.encoded() == Data(hex: "04010000000e0100000000000f42400000000165"))
+        #expect(VideoFrame(frame: frame.frame) == frame)
+        #expect(VideoFrame(frame: Frame(channel: .media, type: 1, payload: Data(count: 8))) == nil)
+    }
+
     @Test("file chunks match the vector bytes and carry offsets past 4 GiB")
     func fileChunk() {
         let chunk = FileChunk(transferID: 7, offset: 65_536, bytes: Data("hi".utf8))

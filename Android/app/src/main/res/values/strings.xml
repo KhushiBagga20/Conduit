@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Conduit</string>
     <string name="share_to_mac">Send to Mac</string>
+    <string name="control_mac">Your Mac</string>
     <string name="send_clipboard">Send clipboard to Mac</string>
     <string name="trackpad">Trackpad</string>
     <string name="touch_guard_label">Conduit touch guard</string>

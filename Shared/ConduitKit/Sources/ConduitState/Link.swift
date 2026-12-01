@@ -105,6 +105,15 @@ public final class LinkState {
     /// True while the phone is actually driving the pointer.
     public package(set) var trackpadActive = false
 
+    /// The phone looking at this Mac's screen right now, by name. Shown
+    /// wherever Conduit is, with a way to stop it.
+    public package(set) var screenViewer: String?
+
+    /// This Mac on Tailscale, while it runs: the address the phone reaches
+    /// it at from any network, and its MagicDNS name.
+    public package(set) var tailnetAddress: String?
+    public package(set) var tailnetName: String?
+
     /// Whether the phone is sending its notifications, and why not when it
     /// is not.
     public package(set) var notificationsReady = false

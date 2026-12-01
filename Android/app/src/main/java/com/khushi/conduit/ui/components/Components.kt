@@ -41,6 +41,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -180,6 +182,49 @@ fun ItemRow(
             }
         }
         Spacer(Modifier.width(12.dp))
+        trailing()
+    }
+}
+
+/**
+ * A level to set — volume, brightness: the title over a slider, with
+ * whatever belongs at the end, such as a mute button.
+ */
+@Composable
+fun SliderRow(
+    title: String,
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val canvas = LocalCanvas.current
+    Row(
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = canvas.content, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(16.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = canvas.content, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            Slider(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                colors = SliderDefaults.colors(
+                    thumbColor = canvas.accent,
+                    activeTrackColor = canvas.accent,
+                    inactiveTrackColor = canvas.line,
+                    disabledThumbColor = canvas.contentTertiary,
+                    disabledActiveTrackColor = canvas.contentTertiary,
+                    disabledInactiveTrackColor = canvas.line,
+                ),
+            )
+        }
         trailing()
     }
 }

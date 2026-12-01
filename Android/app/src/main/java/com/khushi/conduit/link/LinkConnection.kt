@@ -52,6 +52,8 @@ class LinkConnection(
         fun onReady(connection: LinkConnection, mac: DeviceInfo, macKey: ByteArray, session: LinkSessionInfo) {}
         fun onEnvelope(connection: LinkConnection, envelope: Envelope) {}
         fun onVibrate(vibration: Vibration) {}
+        /** The Mac's screen (§7 `media`), on the connection's own thread. */
+        fun onMedia(frame: Frame) {}
         fun onClosed(error: ProtocolError?) {}
     }
 
@@ -198,6 +200,10 @@ class LinkConnection(
             }
             frame.channel == LinkChannel.HAPTIC -> {
                 Vibration.from(Frame(frame.channel, frame.type, payload))?.let(listener::onVibrate)
+            }
+            frame.channel == LinkChannel.MEDIA -> {
+                if (!ready) return close(ProtocolError(ErrorCode.NOT_PAIRED, "The Mac sent its screen before the handshake finished."))
+                listener.onMedia(Frame(frame.channel, frame.type, payload))
             }
             frame.channel == LinkChannel.CONTROL && frame.type == ControlType.ENVELOPE -> {
                 if (!ready) return close(ProtocolError(ErrorCode.NOT_PAIRED, "The Mac sent messages before the handshake finished."))

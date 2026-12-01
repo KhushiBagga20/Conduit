@@ -20,6 +20,8 @@ data class LinkedMac(
     val lastSeen: Long,
     val addresses: List<String> = emptyList(),
     val port: Int = 0,
+    /** Where the Mac said it can be reached from any network — its Tailscale addresses. */
+    val anywhere: List<String> = emptyList(),
 ) {
     val identityKeyBytes: ByteArray get() = Base64.getDecoder().decode(identityKey)
 }
@@ -41,6 +43,12 @@ class LinkedMacs(context: Context) {
     fun reached(id: String, address: String, port: Int) {
         val mac = all().firstOrNull { it.id == id } ?: return
         remember(mac.copy(lastSeen = System.currentTimeMillis(), addresses = (listOf(address) + mac.addresses).distinct().take(4), port = port))
+    }
+
+    @Synchronized
+    fun reachableAnywhere(id: String, hosts: List<String>, port: Int) {
+        val mac = all().firstOrNull { it.id == id } ?: return
+        remember(mac.copy(anywhere = hosts.take(4), port = if (mac.port > 0) mac.port else port))
     }
 
     @Synchronized

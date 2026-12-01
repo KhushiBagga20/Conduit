@@ -61,9 +61,12 @@ public nonisolated struct WirelessInfo: Sendable, Equatable, Codable {
     public var wifiSharing: Bool?
     /// The phone's address on its own hotspot, last time it was on.
     public var hotspotAddress: String?
+    /// The phone's Tailscale address: it does not change, and reaches the
+    /// phone from any network while Tailscale runs on both.
+    public var tailnetAddress: String?
 
     public init(debuggingOn: Bool, address: String?, port: UInt16?, checked: Date, reachable: Bool? = nil,
-                wifiSharing: Bool? = nil, hotspotAddress: String? = nil) {
+                wifiSharing: Bool? = nil, hotspotAddress: String? = nil, tailnetAddress: String? = nil) {
         self.debuggingOn = debuggingOn
         self.address = address
         self.port = port
@@ -71,6 +74,7 @@ public nonisolated struct WirelessInfo: Sendable, Equatable, Codable {
         self.reachable = reachable
         self.wifiSharing = wifiSharing
         self.hotspotAddress = hotspotAddress
+        self.tailnetAddress = tailnetAddress
     }
 }
 
@@ -129,6 +133,10 @@ public nonisolated struct PhoneDevice: Identifiable, Sendable, Equatable {
     /// The phone's hotspot passes its Wi-Fi on, so the phone stays on that
     /// Wi-Fi — and reachable — while the Mac uses its hotspot.
     public var sharesWiFi: Bool = false
+    /// The phone's Tailscale address, once Conduit has seen it.
+    public var tailnetAddress: String?
+    /// Connected to it over Tailscale right now.
+    public var isOverTailnet: Bool = false
     /// Whether it works without the cable, and why not.
     public var wifi: WifiReachability = .unknown
 

@@ -49,7 +49,7 @@ big-endian.
 | 1 | `input` | phone → Mac | §7 |
 | 2 | `sensor` | phone → Mac | reserved |
 | 3 | `haptic` | Mac → phone | §7 |
-| 4 | `media` | both | reserved (app-side camera, audio) |
+| 4 | `media` | Mac → phone | §7 — the Mac's screen; app-side camera and audio reserved |
 | 5 | `file` | phone → Mac | §7 |
 
 - **Size limits.** A control payload may be at most 1 MiB; other channels
@@ -283,6 +283,15 @@ Notification { key, appID, appName, title?, text?, postedAt, clearable: Bool,
 | `file.offer` | command | phone → Mac | `{ transferID, name, size, type?, index?, count? }` |
 | `file.finish` | command | phone → Mac | `{ transferID, sha256 }` |
 | `file.cancel` | command | both | `{ transferID }` |
+| `mac.levels` | command | phone → Mac | `{}` → `Levels` |
+| `mac.volume` | command | phone → Mac | `{ level?, muted? }` → `Levels` |
+| `mac.brightness` | command | phone → Mac | `{ level }` → `Levels` |
+| `screen.start` | command | phone → Mac | `{ maxWidth, maxHeight, fps? }` → `{ width, height, control }` |
+| `screen.stop` | command | both | `{ reason? }` |
+| `screen.keyframe` | command | phone → Mac | `{}` — send a whole picture now |
+| `input.text` | command | phone → Mac | `{ text }` — at most 4,096 characters |
+| `input.key` | command | phone → Mac | `{ key, modifiers? }` |
+| `link.hosts` | command | Mac → phone | `{ hosts: [String], port }` — where to reach this Mac from any network |
 
 **Notifications.** The phone decides what leaves it. It never sends an
 ongoing notification (media players, foreground services), a group summary,
@@ -311,6 +320,39 @@ default browser; the phone, which Android does not let open screens from the
 background, shows a notification that opens it. A receiver set not to take
 links, or with no way to show one, answers `permission_denied`. Neither side
 keeps or logs the link; the interfaces show only its site.
+
+**Mac controls.** `Levels` is `{ volume?, muted?, brightness? }`, each level
+0–100, every field left out when the Mac cannot read or change it — an
+output with no volume of its own, no built-in display. Each command answers
+with the levels as they now are. Turning the volume up unmutes, as the volume
+keys do; asking for the level it already has changes nothing. Brightness is
+never set below 1, since a dark screen looks like a Mac that is off. The
+phone's volume keys arrive as `key` input (§7) and move the volume a
+sixteenth at a time. None of this needs a permission on the Mac.
+
+**Remote control.** `screen.start` asks for the Mac's main display, fitted
+inside `maxWidth` × `maxHeight` (the Mac caps both at 2,560) at `fps` (5–60,
+30 by default). The answer gives the picture's size and whether the phone may
+also control the Mac; pictures follow on the `media` channel (§7). The Mac
+needs Screen Recording permission to show its screen and answers
+`permission_denied` without it; it needs Accessibility permission, and its
+"let the phone control this Mac" setting, to take input, and says `control:
+false` while it lacks them. Only one phone looks at a time (`busy`). While a
+phone looks, the Mac shows so in its menu bar with a way to stop it, besides
+macOS's own recording indicator. Either side ends it with `screen.stop`; the
+Mac sends it with a `reason` when its capture stops by itself. A tap lands
+where it was made: `pointer at` input (§7), then `pointer button`.
+`input.text` types text as it is, in any language; `input.key` presses a key
+with no text of its own — `return`, `delete`, `forwardDelete`, `tab`,
+`escape`, `space`, the arrows `left` `right` `up` `down`, `home`, `end`,
+`pageUp`, `pageDown` — or a letter or digit, with `modifiers` from
+`command`, `shift`, `option`, `control`, for shortcuts.
+
+**From anywhere.** After `ready`, a Mac that has addresses reachable from any
+network — Tailscale's, 100.64.0.0/10 — sends them in `link.hosts`. The phone
+keeps them with the Mac's identity and dials them when nothing nearer
+answers, first while it has a Tailscale address of its own. The handshake
+still decides who answers.
 
 **Files.** The phone sends one file at a time. `file.offer` names it and
 gives its exact size in bytes; `transferID` is an unsigned 32-bit number the
@@ -347,6 +389,7 @@ how large the Mac's desktop is.
 | 1 | pointer button | `button u8` (0 left, 1 right, 2 middle), `down u8` |
 | 2 | scroll | `dx i16`, `dy i16` |
 | 3 | key | `key u16` (0 volume up, 1 volume down), `down u8` |
+| 4 | pointer at | `x u16`, `y u16` — 0–65535 across the screen the phone is showing |
 
 Under backpressure, the phone drops pointer moves and scrolls, but never
 button or key transitions — a lost button-up leaves the Mac holding a
@@ -357,6 +400,22 @@ stuck mouse button.
 | Type | Name | Body |
 |---|---|---|
 | 0 | vibrate | `durationMs u16`, `amplitude u8` (1–255) |
+
+**`media` (4), Mac → phone.** The Mac's screen as H.264, which every
+phone decodes in hardware.
+
+| Type | Name | Body |
+|---|---|---|
+| 0 | video config | `width u16`, `height u16`, `codec u8` (0 H.264), then SPS and PPS in Annex B |
+| 1 | video frame | `flags u8` (bit 0: a whole picture), `presentationMicros u64`, then the picture in Annex B |
+
+A config comes before the first picture and again whenever it changes. The
+Mac sends pictures only when the screen changed, and never queues more than
+the network takes: past half a second's backlog it drops pictures, and the
+next one it sends is whole. It starts at 1.5 Mbit/s and follows the link
+once a second — cut by two fifths when it fell behind, up by 15% while it
+kept up — between 0.25 Mbit/s and what the picture is worth. The phone does the same with its decoder, and asks for a
+whole picture with `screen.keyframe` whenever it has lost its place.
 
 **`file` (5), phone → Mac.** Pieces of a file whose `file.offer` was
 accepted (§6 Files).

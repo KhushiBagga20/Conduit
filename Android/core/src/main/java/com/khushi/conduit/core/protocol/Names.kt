@@ -28,6 +28,15 @@ object ActionName {
     const val FILE_OFFER = "file.offer"
     const val FILE_FINISH = "file.finish"
     const val FILE_CANCEL = "file.cancel"
+    const val MAC_LEVELS = "mac.levels"
+    const val MAC_VOLUME = "mac.volume"
+    const val MAC_BRIGHTNESS = "mac.brightness"
+    const val SCREEN_START = "screen.start"
+    const val SCREEN_STOP = "screen.stop"
+    const val SCREEN_KEYFRAME = "screen.keyframe"
+    const val INPUT_TEXT = "input.text"
+    const val INPUT_KEY = "input.key"
+    const val LINK_HOSTS = "link.hosts"
 }
 
 object EventName {

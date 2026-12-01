@@ -38,7 +38,8 @@ public enum LinkChannel: UInt8, Sendable, CaseIterable {
         case .input:   return Set(InputType.allCases.map(\.rawValue))
         case .haptic:  return [HapticType.vibrate.rawValue]
         case .file:    return Set(FileType.allCases.map(\.rawValue))
-        case .sensor, .media: return []
+        case .media:   return Set(MediaType.allCases.map(\.rawValue))
+        case .sensor:  return []
         }
     }
 }

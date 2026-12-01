@@ -241,6 +241,8 @@ nonisolated enum ADBParsing {
         var wifiSharing: Bool? = nil
         /// The phone's own address on its hotspot, while the hotspot is on.
         var hotspotAddress: String? = nil
+        /// Its Tailscale address, while Tailscale runs on it.
+        var tailnetAddress: String? = nil
     }
 
     /// One shell command: Wireless debugging's switch, its port, every IPv4
@@ -266,6 +268,7 @@ nonisolated enum ADBParsing {
         var address: String?
         var sharing: Bool?
         var hotspot: String?
+        var tailnet: String?
         for raw in output.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("wd=") {
@@ -288,10 +291,12 @@ nonisolated enum ADBParsing {
                 address = found
             } else if hotspot == nil, let found = hotspotAddress(inIPLine: line) {
                 hotspot = found
+            } else if tailnet == nil, let found = ADBParsing.address(inIPLine: line, interfaces: [""]), LinkAddresses.isTailnet(found) {
+                tailnet = found
             }
         }
         return WirelessProbe(debuggingOn: debuggingOn, port: port ?? (debuggingOn ? listening : nil), wifiAddress: address,
-                             wifiSharing: sharing, hotspotAddress: hotspot)
+                             wifiSharing: sharing, hotspotAddress: hotspot, tailnetAddress: tailnet)
     }
 
     /// `30: wlan0    inet 192.168.31.5/24 brd …` gives 192.168.31.5. Only the
@@ -311,7 +316,7 @@ nonisolated enum ADBParsing {
         guard fields.count >= 4, fields[2] == "inet" else { return nil }
         let interface = fields[1]
         guard let prefix = interfaces.first(where: interface.hasPrefix),
-              interface.dropFirst(prefix.count).allSatisfy(\.isNumber) else { return nil }
+              prefix.isEmpty || interface.dropFirst(prefix.count).allSatisfy(\.isNumber) else { return nil }
         let address = String(fields[3].prefix { $0 != "/" })
         let octets = address.split(separator: ".")
         guard octets.count == 4, octets.allSatisfy({ UInt8($0) != nil }) else { return nil }

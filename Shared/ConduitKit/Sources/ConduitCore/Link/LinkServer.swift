@@ -172,6 +172,11 @@ final class LinkServer {
         }
     }
 
+    /// Bytes waiting to go out to this phone.
+    func pendingBytes(to peerID: String) -> Int {
+        connections.values.filter { $0.peerID == peerID }.map(\.pendingBytes).max() ?? 0
+    }
+
     func send(_ frame: Frame, to peerID: String) {
         for connection in connections.values where connection.peerID == peerID {
             connection.send(frame)

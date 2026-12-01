@@ -21,6 +21,7 @@ struct DevicesPage: View {
                 Form {
                     ForEach(store.phones) { phone in
                         section(phone)
+                        anywhereSection(phone)
                         hotspotSection(phone)
                         companionSection(phone)
                     }
@@ -121,6 +122,40 @@ struct DevicesPage: View {
         return "Ready for phones on this network."
     }
 
+    /// Reaching the phone from any network over Tailscale: both devices
+    /// signed in to the same tailnet keep a way to each other, directly or
+    /// through Tailscale's relays, and each has a MagicDNS name.
+    @ViewBuilder
+    private func anywhereSection(_ phone: PhoneDevice) -> some View {
+        Section {
+            LabeledContent {
+                Text(store.link.tailnetAddress ?? "Not running")
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            } label: {
+                Text("This Mac on Tailscale")
+                Text(store.link.tailnetName
+                     ?? (store.link.tailnetAddress == nil
+                         ? "Install Tailscale on this Mac and the phone, signed in to the same account, and the phone reaches this Mac from any network."
+                         : "The phone reaches this Mac here from any network."))
+            }
+            LabeledContent {
+                HStack(spacing: 5) {
+                    StatusDot(phone.isOverTailnet ? .connected : .idle, size: 7)
+                    Text(phone.isOverTailnet ? "Connected over Tailscale" : (phone.tailnetAddress ?? "Not seen yet"))
+                        .foregroundStyle(.secondary)
+                }
+            } label: {
+                Text("The phone on Tailscale")
+                Text(phone.tailnetAddress == nil
+                     ? "Plug the phone in once with Tailscale on, so Conduit learns its address."
+                     : "Mirroring and files reach it there whenever Wireless debugging is on.")
+            }
+        } header: {
+            Text("From anywhere")
+        }
+    }
+
     /// Reaching the phone over its own hotspot, for when there is no Wi-Fi
     /// network to share.
     @ViewBuilder
@@ -147,7 +182,7 @@ struct DevicesPage: View {
                 }
             }
         } header: {
-            Text("Anywhere")
+            Text("Through the phone's hotspot")
         } footer: {
             Label("With Wi-Fi sharing on, the phone stays on its Wi-Fi while sharing it, and Conduit reaches it through the hotspot as it is. Without it, Android turns Wireless debugging off with Wi-Fi, so Get Ready opens adb's own port instead: while it is on, the phone accepts adb connections on port \(String(HotspotAccess.port)) over every network it joins, until you turn it off or restart the phone. A computer it has never allowed still has to be allowed on the phone.",
                   systemImage: "exclamationmark.shield")

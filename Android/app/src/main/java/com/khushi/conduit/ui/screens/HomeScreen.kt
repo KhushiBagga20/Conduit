@@ -14,18 +14,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -36,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khushi.conduit.TrackpadActivity
+import com.khushi.conduit.remote.RemoteMacActivity
 import com.khushi.conduit.core.design.DesignTokens
 import com.khushi.conduit.link.LinkHub
 import com.khushi.conduit.link.LinkService
@@ -54,6 +62,7 @@ import com.khushi.conduit.ui.components.FlatBox
 import com.khushi.conduit.ui.components.ItemRow
 import com.khushi.conduit.ui.components.Line
 import com.khushi.conduit.ui.components.SectionLabel
+import com.khushi.conduit.ui.components.SliderRow
 import com.khushi.conduit.ui.components.StatusDot
 import com.khushi.conduit.ui.components.StatusTone
 import com.khushi.conduit.ui.components.TrailingText
@@ -74,6 +83,12 @@ fun HomeScreen() {
         LinkService.sendFiles(context, uris)
     }
 
+    // The Mac's levels as they are now, each time it links and each time
+    // Home is shown: someone may have changed them at the Mac.
+    LaunchedEffect(link.connectedId) {
+        if (link.connectedId != null) LinkService.refreshMacLevels()
+    }
+
     HomeContent(
         phone = rememberPhoneSettings(),
         wifi = rememberWifiLink(),
@@ -82,8 +97,12 @@ fun HomeScreen() {
         link = link,
         onOpen = { it.open(context) },
         onTrackpad = { context.startActivity(Intent(context, TrackpadActivity::class.java)) },
+        onControlMac = { context.startActivity(Intent(context, RemoteMacActivity::class.java)) },
         onRing = { LinkService.ring(context) },
         onSendFiles = { pickFiles.launch(arrayOf("*/*")) },
+        onVolume = { LinkService.setMacVolume(level = it) },
+        onMute = { LinkService.setMacVolume(muted = it) },
+        onBrightness = { LinkService.setMacBrightness(it) },
     )
 }
 
@@ -97,7 +116,11 @@ fun HomeContent(
     onOpen: (SystemScreen) -> Unit,
     onTrackpad: () -> Unit,
     onRing: () -> Unit,
+    onControlMac: () -> Unit = {},
     onSendFiles: () -> Unit,
+    onVolume: (Int) -> Unit = {},
+    onMute: (Boolean) -> Unit = {},
+    onBrightness: (Int) -> Unit = {},
 ) {
     Column(
         Modifier
@@ -112,6 +135,16 @@ fun HomeContent(
         SectionLabel("Your Mac")
         FlatBox {
             MacRow(link)
+            link.macLevels?.let { levels ->
+                MacLevelRows(levels, onVolume, onMute, onBrightness)
+            }
+            Line()
+            ItemRow(
+                "See and control your Mac",
+                supporting = "Its screen here: tap to click, two fingers to scroll",
+                icon = Icons.Rounded.DesktopMac,
+                onClick = onControlMac,
+            ) { Chevron() }
             Line()
             ItemRow("Use as trackpad", icon = Icons.Rounded.TouchApp, onClick = onTrackpad) { Chevron() }
             Line()
@@ -161,7 +194,11 @@ private fun Header(phoneName: String) {
 private fun MacRow(link: LinkHub.State) {
     val connected = link.linked.firstOrNull { it.id == link.connectedId }
     val (title, detail, tone) = when {
-        connected != null -> Triple(connected.name, "Linked now", StatusTone.CONNECTED)
+        connected != null -> Triple(
+            connected.name,
+            if (LinkHub.isTailnet(link.connectedHost)) "Linked now · over Tailscale" else "Linked now",
+            StatusTone.CONNECTED,
+        )
         link.linked.isNotEmpty() -> Triple(link.linked.first().name, "Not reachable right now", StatusTone.IDLE)
         else -> Triple("No Mac linked", "Add one in Macs", StatusTone.IDLE)
     }
@@ -171,6 +208,43 @@ private fun MacRow(link: LinkHub.State) {
         supportingColor = if (tone == StatusTone.CONNECTED) LocalStatusColors.current.connected else null,
         icon = Icons.Rounded.LaptopMac,
     ) { StatusDot(tone) }
+}
+
+/** The linked Mac's volume and brightness, set from here. */
+@Composable
+private fun MacLevelRows(
+    levels: LinkHub.MacLevels,
+    onVolume: (Int) -> Unit,
+    onMute: (Boolean) -> Unit,
+    onBrightness: (Int) -> Unit,
+) {
+    levels.volume?.let { volume ->
+        val muted = levels.muted == true
+        Line()
+        SliderRow(
+            if (muted) "Volume · muted" else "Volume",
+            value = volume / 100f,
+            onValueChange = { onVolume((it * 100).toInt()) },
+            icon = Icons.AutoMirrored.Rounded.VolumeUp,
+        ) {
+            IconButton(onClick = { onMute(!muted) }) {
+                Icon(
+                    if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = if (muted) "Unmute the Mac" else "Mute the Mac",
+                    tint = if (muted) LocalStatusColors.current.error else LocalCanvas.current.contentSecondary,
+                )
+            }
+        }
+    }
+    levels.brightness?.let { brightness ->
+        Line()
+        SliderRow(
+            "Brightness",
+            value = brightness / 100f,
+            onValueChange = { onBrightness((it * 100).toInt().coerceAtLeast(1)) },
+            icon = Icons.Rounded.LightMode,
+        )
+    }
 }
 
 /** Pick files to send; while they go, how far along they are. */

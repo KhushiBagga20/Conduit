@@ -28,7 +28,8 @@ enum class LinkChannel(val value: Int) {
             INPUT -> InputType.entries.map { it.value }.toSet()
             HAPTIC -> setOf(HapticType.VIBRATE)
             FILE -> setOf(FileType.CHUNK)
-            SENSOR, MEDIA -> emptySet()
+            MEDIA -> setOf(MediaType.VIDEO_CONFIG, MediaType.VIDEO_FRAME)
+            SENSOR -> emptySet()
         }
 
     companion object {

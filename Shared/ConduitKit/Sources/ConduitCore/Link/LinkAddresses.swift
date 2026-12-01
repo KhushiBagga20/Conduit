@@ -38,4 +38,35 @@ nonisolated enum LinkAddresses {
             .sorted { ($0.interface.hasPrefix("en") ? 0 : 1) < ($1.interface.hasPrefix("en") ? 0 : 1) }
             .map(\.address)
     }
+
+    /// This Mac's Tailscale addresses: reachable by the phone from any
+    /// network, once both are signed in to the same tailnet.
+    static func tailnet() -> [String] {
+        ipv4().filter(isTailnet)
+    }
+
+    /// Tailscale hands out addresses from the carrier-grade NAT range,
+    /// 100.64.0.0/10, which ordinary networks do not use for their devices.
+    static func isTailnet(_ address: String) -> Bool {
+        let octets = address.split(separator: ".").compactMap { UInt8($0) }
+        return octets.count == 4 && octets[0] == 100 && (64 ... 127).contains(octets[1])
+    }
+
+    /// The MagicDNS name Tailscale gave this address — the name every device
+    /// on the tailnet can use — or nil without one.
+    static func tailnetName(of address: String) -> String? {
+        var socket = sockaddr_in()
+        socket.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        socket.sin_family = sa_family_t(AF_INET)
+        guard inet_pton(AF_INET, address, &socket.sin_addr) == 1 else { return nil }
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let status = withUnsafePointer(to: &socket) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getnameinfo($0, socklen_t(MemoryLayout<sockaddr_in>.size), &host, socklen_t(host.count), nil, 0, NI_NAMEREQD)
+            }
+        }
+        guard status == 0 else { return nil }
+        let name = String(cString: host).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return name.hasSuffix(".ts.net") ? name : nil
+    }
 }

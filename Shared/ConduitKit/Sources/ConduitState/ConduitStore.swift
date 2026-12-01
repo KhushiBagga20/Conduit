@@ -54,6 +54,8 @@ public protocol ConduitCommands: AnyObject {
     func stopHotspotConnection(phoneID: String)
     /// Put the phone's hotspot switch on its screen, over adb or Bluetooth.
     func openPhoneHotspotSettings(phoneID: String)
+    /// Stop showing this Mac's screen to the phone.
+    func stopSharingScreen()
 
     /// Ask linked phones over Bluetooth to turn their hotspot on.
     func requestPhoneHotspot()

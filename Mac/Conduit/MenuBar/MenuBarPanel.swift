@@ -199,6 +199,12 @@ struct MenuBarPanel: View {
                 if store.link.ringing != nil {
                     MenuRow("Stop Ringing", systemImage: "wave.3.right") { store.commands?.stopRinging() }
                 }
+                // Anyone at the Mac can see the phone is looking, and end it.
+                if let viewer = store.link.screenViewer {
+                    MenuRow("Stop Showing Screen to \(viewer)", systemImage: "rectangle.slash") {
+                        store.commands?.stopSharingScreen()
+                    }
+                }
                 MenuRow("Use Phone Hotspot", systemImage: "personalhotspot",
                         trailing: store.link.hotspotRequest.shortStatus,
                         isEnabled: store.link.hotspotRequest != .asking) {

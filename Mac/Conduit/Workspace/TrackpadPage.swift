@@ -85,7 +85,7 @@ struct TrackpadPage: View {
                     get: { store.preferences.phoneTrackpad },
                     set: { value in store.commands?.updatePreferences { $0.phoneTrackpad = value } })) {
                     Text("Let the phone control this Mac")
-                    Text("Only a phone you have paired, and only while its trackpad screen is open.")
+                    Text("Only a phone you have paired, and only while its trackpad, or this Mac's screen, is open on it.")
                 }
 
                 LabeledContent {

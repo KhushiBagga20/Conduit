@@ -3,39 +3,65 @@
 **Your Android, connected to your Mac.**
 
 Conduit links an Android phone to a Mac the way Continuity links Apple
-devices: see and control the phone's screen, use it as a trackpad or a
-camera, send links and clipboard both ways, and handle calls — from an
-Android app, a menu bar utility and a full Mac workspace that all share one
-connection.
+devices: see and control the phone's screen on the Mac and the Mac's screen
+on the phone, set the Mac's volume and brightness from the phone, send
+files, links and the clipboard both ways, and reach the Mac from any network
+— from an Android app, a menu bar utility and a full Mac workspace that all
+share one connection.
 
-> **Status: early development.** Conduit for Mac mirrors and controls a
-> phone over USB, Wireless debugging or the phone's own hotspot — verified on
-> a Galaxy S24 Ultra, including carrying on over Wi-Fi when the cable is
-> pulled. Conduit for Android pairs with the Mac over Conduit Link, shares
-> links both ways, rings the Mac from the phone, and lets the Mac ask for
-> its hotspot over Bluetooth, and sends files to the Mac — from its share
-> sheet or Home, over Conduit Link, each checked with SHA-256 (40 MB in about
-> a second over USB). Conduit for Mac browses the phone's storage as a list
-> or as icons with the phone's own photo and video thumbnails, sorted by date
-> created or modified, and moves files and folders both ways over adb —
-> checked byte for byte on the phone, at the same speed as adb's own tool —
-> and edits phone files in place, writing each save from the Mac app back to
-> the phone. Dragging files out of it into Finder is built but not yet tried
-> by hand.
->
-> Built but not yet seen working end to end: phone notifications on the
-> Mac (Android has not yet let a sideloaded Conduit read notifications),
-> the clipboard both ways without mirroring, and the phone as a trackpad
-> (it needs macOS Accessibility permission, and has not moved a pointer in
-> anger). Files without developer options, and calls, are next. See the
-> [roadmap](Documentation/Roadmap.md) and
+> **Status: early development.** What follows was seen working on a Galaxy
+> S24 Ultra and a MacBook Pro unless it says otherwise.
+> See the [roadmap](Documentation/Roadmap.md) and
 > [measurements](Documentation/Measurements.md).
+
+### What works today
+
+**The phone on the Mac**
+
+- Mirrors and controls the phone over USB, Wireless debugging or the phone's
+  own hotspot, and carries on over Wi-Fi when the cable is pulled.
+- Browses the phone's storage as a list or as icons with the phone's own
+  photo and video thumbnails, sorted by name, size, date created or date
+  modified; moves files and folders both ways over adb, byte for byte, as
+  fast as adb's own tool; edits phone files in place from Mac apps.
+  Dragging files out into Finder is built but not yet tried by hand.
+- On a Wi-Fi that keeps devices apart — offices, campuses, hotels — says so,
+  and connects through the phone's hotspot instead; with Samsung's Wi-Fi
+  sharing on, the Mac keeps that Wi-Fi's internet through the phone.
+
+**The Mac from the phone**
+
+- Shows the Mac's screen on the phone, decoded in hardware: tap to click,
+  hold to right-click or drag, two fingers to scroll, pinch to zoom, and the
+  phone's keyboard to type. Showing is checked over the hotspot and over
+  Tailscale; clicking and typing are built and need the Mac's Accessibility
+  permission before they can be tried.
+- Sets the Mac's volume, mute and screen brightness from sliders on the
+  phone's Home. The phone's volume keys work as the Mac's while its screen
+  or the trackpad is open (built, not yet pressed in anger).
+- Sends files to the Mac from the share sheet or Home, each checked with
+  SHA-256 (40 MB in about a second over USB), and links both ways; rings the
+  Mac; asks for the phone's hotspot over Bluetooth.
+
+**From anywhere**
+
+- With [Tailscale](https://tailscale.com) on both, the phone reaches the Mac
+  from any network — checked with the cable out on a campus Wi-Fi that keeps
+  devices apart, through Tailscale's relay. See *From anywhere*, below.
+
+### Built, not yet seen working end to end
+
+Phone notifications on the Mac (Android has not yet let a sideloaded
+Conduit read notifications), the clipboard both ways without mirroring, the
+phone as a trackpad, and mirroring the phone on the Mac from another network
+(it needs Wireless debugging's port, which only the cable tells the Mac
+today). Calls are next.
 
 ## One product, three interfaces
 
 | | |
 |---|---|
-| **Conduit for Android** | Pairing, connection status, phone-side features and permissions |
+| **Conduit for Android** | Pairing, connection status, the Mac's screen, volume and brightness, phone-side features and permissions |
 | **Conduit menu bar** | Status, quick actions and notifications — always available |
 | **Conduit workspace** | The full Mac app: phone screen, trackpad, camera, calls, links, clipboard |
 
@@ -79,9 +105,31 @@ cp -R ~/Library/Developer/Xcode/DerivedData/Conduit-*/Build/Products/Release/Con
 ```
 
 Conduit then opens from Spotlight like any app and lives in the menu bar. It
-does not open at login yet. macOS privacy grants — Local Network, and
-Accessibility for the trackpad — belong to the copy that asked for them, so
-grant them again after moving it.
+does not open at login yet. macOS privacy grants — Local Network, Screen &
+System Audio Recording to show the Mac's screen on the phone, and
+Accessibility for the phone to click and type on the Mac — belong to the
+copy that asked for them, so grant them again after moving it.
+
+## From anywhere
+
+Conduit Link — files, links, volume and brightness, the Mac's screen on the
+phone — normally runs over the Wi-Fi both devices share. To use it from any
+network, put both on the same [Tailscale](https://tailscale.com) tailnet:
+
+1. Install Tailscale on the Mac (`brew install --cask tailscale-app`, or the
+   Mac App Store) and on the phone (Play Store), and sign in to **the same
+   account** on both.
+2. Open Conduit on both while they can reach each other once — on the same
+   Wi-Fi, the phone's hotspot or the cable. The Mac tells the phone its
+   Tailscale address, and Devices → *From anywhere* shows both.
+3. From then on the phone dials the Mac over Tailscale from any network:
+   mobile data, a campus Wi-Fi, someone else's.
+
+Tailscale connects the two directly where the networks allow and through its
+relays where they do not; over a relay the Mac's screen comes through softer,
+as Conduit sends only what the link carries. Mirroring the phone on the Mac
+over Tailscale also needs Wireless debugging listening, which Android allows
+only on Wi-Fi — or adb's own port, from Devices → *Get Ready*.
 
 ## Contributing
 

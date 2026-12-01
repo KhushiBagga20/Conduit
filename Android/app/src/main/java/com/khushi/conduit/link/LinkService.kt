@@ -32,6 +32,7 @@ import com.khushi.conduit.core.protocol.Envelope
 import com.khushi.conduit.core.protocol.EnvelopeKind
 import com.khushi.conduit.core.protocol.ErrorCode
 import com.khushi.conduit.core.protocol.EventName
+import com.khushi.conduit.core.protocol.Frame
 import com.khushi.conduit.core.protocol.HandshakeIntent
 import com.khushi.conduit.core.protocol.InputEvent
 import com.khushi.conduit.core.protocol.LinkSessionInfo
@@ -43,6 +44,7 @@ import com.khushi.conduit.notifications.NotificationRelay
 import com.khushi.conduit.system.SystemScreen
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -72,6 +74,13 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class LinkService : Service() {
 
+    /** Shows the Mac's screen: pictures as they arrive, and the end of it. */
+    interface MacScreenListener {
+        /** On the connection's thread; hand it on quickly. */
+        fun onMedia(frame: Frame)
+        fun onStopped(reason: String)
+    }
+
     private lateinit var macs: LinkedMacs
     private lateinit var discovery: MacDiscovery
     private lateinit var beacon: HotspotBeacon
@@ -94,6 +103,12 @@ class LinkService : Service() {
     private val queued = AtomicReference<((LinkConnection, String) -> Unit)?>(null)
     /** Commands sent to the Mac and not answered yet, by request ID. */
     private val awaiting = ConcurrentHashMap<String, (Outcome?) -> Unit>()
+    /** Whoever is showing the Mac's screen right now. */
+    @Volatile private var screenListener: MacScreenListener? = null
+    /** The same, for answers whose payload matters. */
+    private val awaitingPayload = ConcurrentHashMap<String, (Outcome?, JsonObject?) -> Unit>()
+    /** The latest volume or brightness asked for while dragging, sent at most every [LEVEL_MILLIS]. */
+    private val pendingLevels = ConcurrentHashMap<String, JsonObject>()
     private val linkNotifications = AtomicInteger(0)
 
     /** A new epoch each time this process starts, as the spec asks for events. */
@@ -234,13 +249,27 @@ class LinkService : Service() {
         }
     }
 
-    /** Where to try a paired Mac: what it told us over adb, then Bonjour, then where it was before. */
+    /**
+     * Where to try a paired Mac: what it told us over adb, then Bonjour, then
+     * where it was before — and its Tailscale address, which works from any
+     * network. That one goes first while Tailscale runs on this phone: it
+     * always answers there, and a dead Wi-Fi address costs seconds each.
+     */
     private fun candidates(mac: LinkedMac): List<Pair<String, Int>> {
         val hinted = MacHint.latest(this)?.takeIf { it.id == mac.id }?.let { hint -> hint.hosts.map { it to hint.port } }.orEmpty()
         val nearby = discovery.results.filter { it.id == mac.id }.flatMap { found -> found.hosts.map { it to found.port } }
         val before = if (mac.port > 0) mac.addresses.map { it to mac.port } else emptyList()
-        return (hinted + nearby + before).distinct()
+        val anywhere = if (mac.port > 0) mac.anywhere.map { it to mac.port } else emptyList()
+        val local = hinted + nearby + before
+        return (if (onTailnet()) anywhere + local else local + anywhere).distinct()
     }
+
+    /** Whether Tailscale is running on this phone: it has an address of its own on the tailnet. */
+    private fun onTailnet(): Boolean = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().any { network ->
+            network.isUp && network.inetAddresses.toList().any { LinkHub.isTailnet(it.hostAddress) }
+        }
+    }.getOrDefault(false)
 
     /** Connect and serve until the connection ends. True if it got as far as ready. */
     private fun dial(host: String, port: Int, intent: HandshakeIntent, name: String, known: LinkedMac?): Boolean {
@@ -265,7 +294,8 @@ class LinkService : Service() {
                     }
                     publishLinked()
                     LinkHub.update {
-                        it.copy(status = LinkHub.Status.Connected(mac.name), connectedId = mac.id, pairing = null, adding = false)
+                        it.copy(status = LinkHub.Status.Connected(mac.name), connectedId = mac.id, pairing = null,
+                            adding = false, connectedHost = host)
                     }
                     notify("Linked to ${mac.name}")
                     connection.useHeartbeat(session.heartbeatSeconds)
@@ -282,12 +312,19 @@ class LinkService : Service() {
 
                 override fun onVibrate(vibration: Vibration) = buzz(vibration)
 
+                override fun onMedia(frame: Frame) {
+                    screenListener?.onMedia(frame)
+                }
+
                 override fun onClosed(error: ProtocolError?) {
                     stopHeartbeat()
+                    screenListener?.onStopped("The connection to your Mac was lost.")
                     LinkHub.update { state ->
                         state.copy(
                             connectedId = null,
                             pairing = null,
+                            macLevels = null,
+                            connectedHost = null,
                             status = if (error != null && intent == HandshakeIntent.PAIR) {
                                 LinkHub.Status.Failed(error.message)
                             } else {
@@ -333,6 +370,24 @@ class LinkService : Service() {
                 ActionName.NOTIFICATION_DISMISS -> notificationAction(connection, kind.requestId, envelope, open = false)
                     .also { Log.i(TAG, "the Mac dismissed a notification") }
                 ActionName.NOTIFICATION_OPEN -> notificationAction(connection, kind.requestId, envelope, open = true)
+                ActionName.LINK_HOSTS -> {
+                    val hosts = (envelope.payload?.get("hosts") as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                        ?.filter(LinkHub::isTailnet).orEmpty()
+                    val port = (envelope.payload?.get("port") as? JsonPrimitive)?.intOrNull ?: 0
+                    LinkHub.state.value.connectedId?.let { id ->
+                        if (hosts.isNotEmpty() && port > 0) {
+                            macs.reachableAnywhere(id, hosts, port)
+                            Log.i(TAG, "the Mac can be reached from anywhere over Tailscale")
+                        }
+                    }
+                    connection.send(Envelope(EnvelopeKind.Response(kind.requestId, Outcome.Success)))
+                }
+                ActionName.SCREEN_STOP -> {
+                    val reason = (envelope.payload?.get("reason") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    screenListener?.onStopped(reason ?: "Your Mac stopped showing its screen.")
+                    connection.send(Envelope(EnvelopeKind.Response(kind.requestId, Outcome.Success)))
+                }
                 ActionName.FILE_CANCEL -> {
                     (envelope.payload?.get("transferID") as? JsonPrimitive)?.intOrNull?.let(files::stoppedByMac)
                     connection.send(Envelope(EnvelopeKind.Response(kind.requestId, Outcome.Success)))
@@ -341,7 +396,10 @@ class LinkService : Service() {
                     ProtocolError(ErrorCode.UNSUPPORTED, "This version of Conduit for Android does not do that yet."),
                 ))))
             }
-            is EnvelopeKind.Response -> awaiting.remove(kind.requestId)?.invoke(kind.outcome)
+            is EnvelopeKind.Response -> {
+                awaiting.remove(kind.requestId)?.invoke(kind.outcome)
+                awaitingPayload.remove(kind.requestId)?.invoke(kind.outcome, envelope.payload)
+            }
             is EnvelopeKind.Event -> Unit
         }
     }
@@ -361,6 +419,15 @@ class LinkService : Service() {
         awaiting[requestId] = answered
         connection.send(Envelope(EnvelopeKind.Command(requestId, action), payload))
         main.postDelayed({ awaiting.remove(requestId)?.invoke(null) }, timeoutMillis)
+    }
+
+    /** [ask], for an answer that carries something back. */
+    private fun askForPayload(connection: LinkConnection, action: String, payload: JsonObject?,
+                              answered: (Outcome?, JsonObject?) -> Unit) {
+        val requestId = UUID.randomUUID().toString()
+        awaitingPayload[requestId] = answered
+        connection.send(Envelope(EnvelopeKind.Command(requestId, action), payload))
+        main.postDelayed({ awaitingPayload.remove(requestId)?.invoke(null, null) }, ANSWER_MILLIS)
     }
 
     /** [ask], for a thread that can wait. Never call it on the main thread. */
@@ -565,6 +632,37 @@ class LinkService : Service() {
         }
     }
 
+    // The Mac's volume and brightness
+
+    private fun requestMacLevels(action: String, payload: JsonObject?) {
+        val link = connection?.takeIf { it.isOpen } ?: return
+        askForPayload(link, action, payload) { outcome, answer ->
+            when (outcome) {
+                // While the slider is still moving, an answer for an older
+                // position would pull it back.
+                Outcome.Success -> if (!pendingLevels.containsKey(action)) {
+                    LinkHub.update { it.copy(macLevels = answer?.let(::macLevels)) }
+                }
+                is Outcome.Failure -> Log.i(TAG, "the Mac turned down a level: ${outcome.error.code}")
+                null -> Unit
+            }
+        }
+    }
+
+    /**
+     * A slider moves many times a second; the Mac hears the latest position
+     * at most every [LEVEL_MILLIS], and always the last one.
+     */
+    private fun queueMacLevel(action: String, payload: JsonObject) {
+        if (pendingLevels.put(action, payload) != null) return
+        main.postDelayed({ pendingLevels.remove(action)?.let { requestMacLevels(action, it) } }, LEVEL_MILLIS)
+    }
+
+    private fun macLevels(payload: JsonObject): LinkHub.MacLevels {
+        fun int(key: String) = (payload[key] as? JsonPrimitive)?.intOrNull
+        return LinkHub.MacLevels(int("volume"), (payload["muted"] as? JsonPrimitive)?.booleanOrNull, int("brightness"))
+    }
+
     // Clipboard
 
     /**
@@ -740,6 +838,7 @@ class LinkService : Service() {
         private const val LINK_WAIT_MILLIS = 20_000L
         /** The spec gives a command 15 seconds to be answered. */
         private const val ANSWER_MILLIS = 15_000L
+        private const val LEVEL_MILLIS = 80L
         private const val ACTION_PAIR = "com.khushi.conduit.link.PAIR"
         private const val ACTION_STOP = "com.khushi.conduit.link.STOP"
         private const val ACTION_SEND_LINK = "com.khushi.conduit.link.SEND_LINK"
@@ -843,6 +942,83 @@ class LinkService : Service() {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.clipData = clip
             context.startForegroundService(intent)
+        }
+
+        /**
+         * Start showing the Mac's screen to [listener]. [answered] gets the
+         * picture's size and whether the phone may control the Mac, or why not.
+         */
+        fun startMacScreen(listener: MacScreenListener, maxWidth: Int, maxHeight: Int,
+                           answered: (Outcome?, JsonObject?) -> Unit) {
+            val service = instance
+            val link = service?.connection?.takeIf { it.isOpen }
+            if (service == null || link == null) {
+                answered(Outcome.Failure(ProtocolError(ErrorCode.DEVICE_UNAVAILABLE, "Conduit isn't linked to your Mac right now.")), null)
+                return
+            }
+            service.screenListener = listener
+            service.askForPayload(link, ActionName.SCREEN_START, buildJsonObject {
+                put("maxWidth", maxWidth)
+                put("maxHeight", maxHeight)
+                put("fps", 30)
+            }, answered)
+        }
+
+        fun stopMacScreen(listener: MacScreenListener) {
+            val service = instance ?: return
+            if (service.screenListener !== listener) return
+            service.screenListener = null
+            service.connection?.takeIf { it.isOpen }?.let { service.ask(it, ActionName.SCREEN_STOP, null) {} }
+        }
+
+        /** The decoder lost its place and needs a whole picture. */
+        fun askMacForKeyframe() {
+            val service = instance ?: return
+            service.connection?.takeIf { it.isOpen }?.let { service.ask(it, ActionName.SCREEN_KEYFRAME, null) {} }
+        }
+
+        /** Type text on the Mac, as it is. */
+        fun typeOnMac(text: String) {
+            val service = instance ?: return
+            service.connection?.takeIf { it.isOpen }?.let {
+                service.ask(it, ActionName.INPUT_TEXT, buildJsonObject { put("text", text) }) {}
+            }
+        }
+
+        /** Press a key with no text of its own on the Mac — "return", "delete", "left" — or a shortcut. */
+        fun pressOnMac(key: String, modifiers: List<String> = emptyList()) {
+            val service = instance ?: return
+            service.connection?.takeIf { it.isOpen }?.let {
+                service.ask(it, ActionName.INPUT_KEY, buildJsonObject {
+                    put("key", key)
+                    if (modifiers.isNotEmpty()) put("modifiers", JsonArray(modifiers.map(::JsonPrimitive)))
+                }) {}
+            }
+        }
+
+        /** Ask the linked Mac for its volume and brightness; the answer lands in [LinkHub]. */
+        fun refreshMacLevels() {
+            instance?.requestMacLevels(ActionName.MAC_LEVELS, null)
+        }
+
+        /** Set the linked Mac's volume, 0–100, or mute it. */
+        fun setMacVolume(level: Int? = null, muted: Boolean? = null) {
+            val payload = buildJsonObject {
+                level?.let { put("level", it.coerceIn(0, 100)) }
+                muted?.let { put("muted", it) }
+            }
+            LinkHub.update { state ->
+                state.copy(macLevels = state.macLevels?.copy(volume = level ?: state.macLevels.volume,
+                    muted = muted ?: state.macLevels.muted))
+            }
+            if (muted != null) instance?.requestMacLevels(ActionName.MAC_VOLUME, payload)
+            else instance?.queueMacLevel(ActionName.MAC_VOLUME, payload)
+        }
+
+        /** Set the linked Mac's screen brightness, 0–100. */
+        fun setMacBrightness(level: Int) {
+            LinkHub.update { state -> state.copy(macLevels = state.macLevels?.copy(brightness = level)) }
+            instance?.queueMacLevel(ActionName.MAC_BRIGHTNESS, buildJsonObject { put("level", level.coerceIn(0, 100)) })
         }
 
         /** Send a web link to the linked Mac, which opens it, starting the link first if it is not running. */

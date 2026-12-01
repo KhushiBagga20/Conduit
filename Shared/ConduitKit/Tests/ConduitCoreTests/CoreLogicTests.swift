@@ -399,6 +399,20 @@ struct WirelessProbeTests {
 @Suite("Reaching a phone directly")
 struct ReachabilityTests {
 
+    @Test("Tailscale's address is found on whatever interface carries it")
+    func tailnet() {
+        let output = """
+        wd=1
+        44: wlan0    inet 10.0.88.77/22 brd 10.0.91.255 scope global dynamic wlan0
+        61: tun0    inet 100.101.12.34/32 scope global tun0
+        """
+        #expect(ADBParsing.wirelessProbe(output).tailnetAddress == "100.101.12.34")
+        #expect(ADBParsing.wirelessProbe(output).wifiAddress == "10.0.88.77")
+        #expect(LinkAddresses.isTailnet("100.64.0.1") && LinkAddresses.isTailnet("100.127.255.254"))
+        #expect(!LinkAddresses.isTailnet("100.63.0.1") && !LinkAddresses.isTailnet("100.128.0.1"))
+        #expect(!LinkAddresses.isTailnet("10.0.88.77"))
+    }
+
     @Test("guessed addresses are tried in turn, the gateway first, so none starves another")
     func rotation() {
         let targets = ["10.120.40.1:36947", "10.0.88.77:36947", "10.0.88.77:5555"]
