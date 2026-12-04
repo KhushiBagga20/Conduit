@@ -268,25 +268,70 @@ struct ScrcpyServerTests {
         // Through a relay, or not known yet.
         var far = ScrcpyServer.Configuration(serial: "100.70.1.2:37001", transport: .wifi, options: MirroringOptions())
         #expect(far.isFarAway)
-        #expect(far.arguments.contains("video_bit_rate=350000"))
-        #expect(far.arguments.contains("max_size=720"))
-        #expect(far.arguments.contains("max_fps=24"))
+        #expect(far.arguments.contains("video_bit_rate=220000"))
+        #expect(far.arguments.contains("max_size=800"))
+        #expect(far.arguments.contains("max_fps=10"))
         #expect(far.arguments.contains("audio=false"))
 
+        // Fallen behind once: a step lighter; and never past the lightest.
+        far.lighter = 1
+        #expect(far.arguments.contains("video_bit_rate=150000") && far.arguments.contains("max_size=720"))
+        far.lighter = 10
+        #expect(far.arguments.contains("video_bit_rate=100000") && far.arguments.contains("max_size=640"))
+        #expect(!far.canGoLighter)
+
         // Directly.
+        far.lighter = 0
         far.tailscaleDirect = true
         #expect(far.arguments.contains("video_bit_rate=2000000") && far.arguments.contains("max_size=1280"))
         #expect(far.arguments.contains("max_fps=30") && far.arguments.contains("audio=false"))
+        #expect(far.canGoLighter)
 
         // A lighter choice of the person's own is kept.
         var light = MirroringOptions()
-        light.bitRate = 200_000
+        light.bitRate = 90_000
         light.maxSize = 480
         let lighter = ScrcpyServer.Configuration(serial: "100.70.1.2:37001", transport: .wifi, options: light)
-        #expect(lighter.arguments.contains("video_bit_rate=200000") && lighter.arguments.contains("max_size=480"))
+        #expect(lighter.arguments.contains("video_bit_rate=90000") && lighter.arguments.contains("max_size=480"))
 
         let usb = ScrcpyServer.Configuration(serial: "RZ123", transport: .usb, options: MirroringOptions())
         #expect(!usb.isFarAway && usb.arguments.contains("audio=true"))
+    }
+
+    @Test("on Wi-Fi or the hotspot a session that falls behind steps down from the person's own settings")
+    func wifiFallsBehind() {
+        var options = MirroringOptions()
+        options.lowLatency = true
+        var wifi = ScrcpyServer.Configuration(serial: "192.168.43.1:5555", transport: .wifi, options: options)
+        #expect(wifi.isWireless && !wifi.isFarAway)
+        // Not behind: exactly what was chosen, sound and all.
+        #expect(wifi.arguments.contains("max_size=1024") && wifi.arguments.contains("video_bit_rate=4000000"))
+        #expect(wifi.arguments.contains("max_fps=60") && wifi.arguments.contains("audio=true"))
+        #expect(wifi.sendsAudio && wifi.canGoLighter)
+
+        // Behind once: half the frames, half the bits, and the sound — as
+        // much as the picture — stays on the phone.
+        wifi.lighter = 1
+        #expect(wifi.arguments.contains("max_size=1024") && wifi.arguments.contains("video_bit_rate=2000000"))
+        #expect(wifi.arguments.contains("max_fps=30") && wifi.arguments.contains("audio=false"))
+        #expect(!wifi.sendsAudio)
+
+        wifi.lighter = 3
+        #expect(wifi.arguments.contains("max_size=800") && wifi.arguments.contains("video_bit_rate=500000"))
+        wifi.lighter = 50
+        #expect(wifi.arguments.contains("max_size=640") && !wifi.canGoLighter)
+
+        // The cable never steps down.
+        var usb = ScrcpyServer.Configuration(serial: "RZ123", transport: .usb, options: options)
+        #expect(!usb.isWireless && !usb.canGoLighter)
+        usb.lighter = 2
+        #expect(usb.arguments.contains("video_bit_rate=4000000") && usb.sendsAudio)
+    }
+
+    @Test("far away the sound is off, and the sockets are told so")
+    func farAwaySoundAgrees() {
+        let far = ScrcpyServer.Configuration(serial: "100.70.1.2:5555", transport: .wifi, options: MirroringOptions())
+        #expect(far.isWireless && !far.sendsAudio && far.arguments.contains("audio=false"))
     }
 
     @Test("Tailscale's own status says which peers it reaches directly")

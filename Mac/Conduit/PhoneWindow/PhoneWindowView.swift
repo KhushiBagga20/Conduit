@@ -26,6 +26,8 @@ struct PhoneWindowView: View {
     @State private var hovering = false
     @State private var keepOnTop = false
     @State private var fittedVideoSize: CGSize = .zero
+    /// The person closed the note about a slow route, for this session.
+    @State private var routeNoteClosed = false
 
     /// Space above the screen for the traffic lights and controls.
     static let topBarHeight: CGFloat = 38
@@ -54,6 +56,7 @@ struct PhoneWindowView: View {
                     statusOverlay(status)
                 }
             }
+            .overlay(alignment: .bottom) { routeNote }
             .padding([.horizontal, .bottom], Self.bezel)
         }
         .background(Color.black)
@@ -131,6 +134,59 @@ struct PhoneWindowView: View {
         .animation(.easeOut(duration: 0.18), value: showControls)
         .contentShape(Rectangle())
         .gesture(WindowDragGesture())
+    }
+
+    // MARK: - A slow route
+
+    /// Says when the picture goes through Tailscale's relay — the reason it
+    /// lags — and, when the phone is on this Mac's own Wi-Fi, offers the
+    /// direct way: the phone's hotspot.
+    @ViewBuilder
+    private var routeNote: some View {
+        if case .tailscaleRelay(let sameWiFi) = store.mirroring.route, !routeNoteClosed,
+           store.mirroring.status == .running {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "tortoise")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Going through Tailscale's relay")
+                            .font(.callout.weight(.semibold))
+                        Text(sameWiFi
+                             ? "This Wi-Fi keeps your phone and Mac apart, so the picture takes the long way round. The phone's hotspot is direct and smooth."
+                             : "The link to the phone is slow, so expect lag. The phone's hotspot or the cable is smooth.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if store.mirroring.lighterSteps > 0 {
+                            Text("The picture was made lighter to keep up.")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button { routeNoteClosed = true } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide this note")
+                    .accessibilityLabel("Hide this note")
+                }
+                if sameWiFi, let phoneID = store.mirroring.phoneID {
+                    Button("Use the Phone's Hotspot") { store.commands?.openPhoneHotspotSettings(phoneID: phoneID) }
+                        .controlSize(.small)
+                        .help("Puts the hotspot switch on the phone's screen. Then join this Mac to it.")
+                }
+            }
+            .padding(12)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(10)
+        }
     }
 
     // MARK: - Status

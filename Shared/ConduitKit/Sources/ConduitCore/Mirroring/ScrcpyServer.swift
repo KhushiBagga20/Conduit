@@ -60,13 +60,52 @@ final class ScrcpyServer {
         /// unknown, which is treated as a relay.
         var tailscaleDirect: Bool?
 
-        /// What Tailscale's relays keep up with: MEASURED, 0.47 Mbit/s of
-        /// plain TCP from a phone on mobile data, and adb half that. A
-        /// phone's screen stays readable at 720 pixels. A direct path gets
-        /// a sharper picture.
-        var farBitRate: Int { tailscaleDirect == true ? 2_000_000 : 350_000 }
-        var farMaxSize: Int { tailscaleDirect == true ? 1280 : 720 }
-        var farFPS: Int { tailscaleDirect == true ? 30 : 24 }
+        /// Steps the picture has been made lighter since this session began,
+        /// because it fell behind.
+        var lighter = 0
+
+        /// Over a network rather than the cable — Wi-Fi, the phone's hotspot
+        /// or Tailscale — where the link can carry less than the picture needs.
+        var isWireless: Bool { transport != .usb || isFarAway }
+
+        /// A wireless link's steps, from sharpest to lightest. Over Tailscale
+        /// a direct path starts at the top and a relay lower down; on Wi-Fi
+        /// or the hotspot the person's own settings come first, and the steps
+        /// only once it has fallen behind. MEASURED: a relay carried 0.47
+        /// Mbit/s of plain TCP from a phone on mobile data and adb 0.24, and
+        /// at 0.35 Mbit/s the mirror lagged too much to use. The size is the
+        /// phone's long side — MEASURED, 540 made a 248 × 540 picture too
+        /// small to read — so steps give up frames before pixels. Each time
+        /// it falls behind it steps down one more.
+        static let steps: [(maxSize: Int, bitRate: Int, fps: Int)] = [
+            (1280, 2_000_000, 30), (1024, 1_000_000, 24), (800, 500_000, 20),
+            (800, 220_000, 10), (720, 150_000, 8), (640, 100_000, 6),
+        ]
+        static let relayStep = 3
+
+        /// The step this session runs at; nil for the person's own settings.
+        private var stepIndex: Int? {
+            if isFarAway {
+                return min((tailscaleDirect == true ? 0 : Self.relayStep) + lighter, Self.steps.count - 1)
+            }
+            guard isWireless, lighter > 0 else { return nil }
+            return min(lighter - 1, Self.steps.count - 1)
+        }
+
+        /// Whether there is a lighter step left to fall back to. The cable
+        /// never needs one.
+        var canGoLighter: Bool { isWireless && (stepIndex ?? -1) < Self.steps.count - 1 }
+
+        /// What the phone is asked for: the person's settings, never more
+        /// than the step allows.
+        var bitRate: Int { min(options.effectiveBitRate, stepIndex.map { Self.steps[$0].bitRate } ?? .max) }
+        var maxSize: Int { min(options.maxSize(over: transport), stepIndex.map { Self.steps[$0].maxSize } ?? .max) }
+        var maxFPS: Int { min(options.maxFPS, stepIndex.map { Self.steps[$0].fps } ?? .max) }
+
+        /// Whether the phone's sound comes to the Mac. Raw sound alone is
+        /// 1.5 Mbit/s: more than a relay carries, and on Wi-Fi that has fallen
+        /// behind as much as the picture itself — so it stays on the phone.
+        var sendsAudio: Bool { options.audio && !isFarAway && (lighter == 0 || !isWireless) }
 
         /// The server command line, verified against scrcpy v4.1's
         /// Options.java. `scid` is parsed as hex and must fit in 31 bits.
@@ -76,14 +115,13 @@ final class ScrcpyServer {
                 "scid=\(String(format: "%08x", scid))",
                 "log_level=info",
                 "video=true",
-                // Raw audio alone is 1.5 Mbit/s, more than a relay carries.
-                "audio=\(options.audio && !isFarAway)",
+                "audio=\(sendsAudio)",
                 "audio_codec=raw",
                 "control=\(control)",
                 "tunnel_forward=true",
-                "video_bit_rate=\(isFarAway ? min(options.effectiveBitRate, farBitRate) : options.effectiveBitRate)",
-                "max_size=\(isFarAway ? min(options.maxSize(over: transport), farMaxSize) : options.maxSize(over: transport))",
-                "max_fps=\(isFarAway ? min(options.maxFPS, farFPS) : options.maxFPS)",
+                "video_bit_rate=\(bitRate)",
+                "max_size=\(maxSize)",
+                "max_fps=\(maxFPS)",
                 // keep_active signals user activity, so the phone does not
                 // sleep mid-session on any transport. stay_awake is never
                 // used. MEASURED: it rewrites "stay awake while charging",

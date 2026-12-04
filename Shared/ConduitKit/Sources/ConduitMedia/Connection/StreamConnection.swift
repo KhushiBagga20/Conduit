@@ -101,6 +101,12 @@ public final class StreamConnection {
     /// since a teardown is exactly when it needs to fire.
     var onUnexpectedDisconnect: (() -> Void)?
 
+    /// Once a second while frames arrive: how far behind the phone the
+    /// picture is, in seconds (see `LagMeter`). On the main thread.
+    public var onLag: ((Double) -> Void)?
+    /// Touched only on the stream's queue.
+    private var lagMeter = LagMeter()
+
     // MARK: - Public API
 
     /// Establish a TCP connection to the scrcpy server.
@@ -198,6 +204,8 @@ public final class StreamConnection {
     // MARK: - Protocol State Reset
 
     private func resetProtocolState() {
+        // The meter belongs to the queue the frames arrive on.
+        queue.async { [weak self] in self?.lagMeter = LagMeter() }
         deviceName = nil
         codecName = nil
         videoWidth = 0
@@ -357,6 +365,12 @@ public final class StreamConnection {
         case .videoFrameReceived(let frame):
             // Feed frame to the H.264 decoder.
             decoder?.processFrame(frame)
+
+            if !frame.header.isConfig,
+               let lag = lagMeter.frame(presentationMicros: frame.header.pts,
+                                        arrival: Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000) {
+                DispatchQueue.main.async { [weak self] in self?.onLag?(lag) }
+            }
 
             // Update parsed frame counter in the UI.
             let count = parser?.frameCount ?? 0

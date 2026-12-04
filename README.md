@@ -140,8 +140,14 @@ Mirroring the phone on the Mac works over Tailscale too, through adb:
   network the phone joins; a computer it has never allowed still has to be
   allowed on the phone.
 
-Over a relay the phone's screen comes at 720 pixels without sound; over a
-direct path, sharper. Conduit reads which from Tailscale itself.
+Over a relay the phone's screen comes at 800 pixels and 10 frames a second,
+without sound, and the phone window says the relay is why; over a direct
+path, sharper. Conduit reads which from Tailscale itself.
+
+Over any wireless link — Wi-Fi, the phone's hotspot or Tailscale — a picture
+that stays more than a second behind for three seconds starts again one step
+lighter: fewer frames first, then fewer pixels, and the phone's sound stays
+on the phone. The cable never steps down.
 
 ## Contributing
 

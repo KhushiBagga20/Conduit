@@ -111,6 +111,13 @@ public final class MirroringState {
     /// Whether the phone ignores its own touchscreen while its screen is off.
     public package(set) var touchGuard: TouchGuardStatus = .off
 
+    /// How this session reaches the phone, so the interfaces can say when
+    /// that is what makes it slow.
+    public package(set) var route: MirroringRoute?
+
+    /// Steps the picture was made lighter to keep up with a slow link.
+    public package(set) var lighterSteps = 0
+
     public enum Phase: Sendable, Equatable {
         case idle
         case startingServer
@@ -141,4 +148,17 @@ public final class MirroringState {
             }
         }
     }
+}
+
+/// The way a mirroring session reaches the phone.
+public nonisolated enum MirroringRoute: Sendable, Equatable {
+    case usb
+    case wifi
+    /// Over Tailscale, directly between the two.
+    case tailscaleDirect
+    /// Over Tailscale, through one of its relays: slow, and lagging under any
+    /// movement. `sameWiFi` is true when the phone is on this Mac's own
+    /// Wi-Fi — one that keeps devices apart — where the phone's hotspot would
+    /// be direct.
+    case tailscaleRelay(sameWiFi: Bool)
 }

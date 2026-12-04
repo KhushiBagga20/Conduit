@@ -170,6 +170,10 @@ public final class ConduitEngine: ConduitCommands {
             return PhoneRegistry.targets(for: phoneID, attached: Array(self.attached.values))
         }
         mirroring.options = { [weak self] in self?.store.preferences.mirroring ?? MirroringOptions() }
+        mirroring.phoneOnThisWiFi = { [weak self] phoneID in
+            guard let address = self?.known[phoneID]?.wireless?.address else { return false }
+            return LinkAddresses.ipv4().contains { !LinkAddresses.isTailnet($0) && ADBParsing.probablySameNetwork($0, address) }
+        }
         mirroring.onDeviceClipboard = { [weak self] text in self?.deviceClipboardChanged(text) }
         mirroring.record = { [weak self] event in self?.store.record(event) }
         mirroring.onSessionEnded = { [weak self] phoneID in self?.mirroringEnded(phoneID: phoneID) }
